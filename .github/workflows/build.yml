@@ -6,7 +6,7 @@
 # the APK (model + OCR data inside, fully offline) and uploads it as an artifact.
 # Any failing step stops the build, so a broken APK is never produced.
 
-name: Build Offline Translator APK৩৮৩৭৩৭২৭৩৬৩৭২৭২৬৩৬২৬২৭৩৭৭৩৮২৮৪৭৩৭
+name: Build Offline Translator APK
 
 on:
   workflow_dispatch:
@@ -473,4 +473,389 @@ jobs:
                   val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                   BitmapFactory.decodeFile(path, bounds)
                   var sample = 1
-                  while (max
+                  while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_EDGE) sample *= 2
+                  val opts = BitmapFactory.Options().apply {
+                      inSampleSize = sample
+                      inPreferredConfig = Bitmap.Config.ARGB_8888
+                  }
+                  var bmp = BitmapFactory.decodeFile(path, opts)
+                      ?: error("ছবি পড়া যায়নি")
+                  val rotation = when (ExifInterface(path).getAttributeInt(
+                      ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                      ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                      ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                      ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                      else -> 0f
+                  }
+                  if (rotation != 0f) {
+                      val m = Matrix().apply { postRotate(rotation) }
+                      val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                      if (rotated !== bmp) bmp.recycle()
+                      bmp = rotated
+                  }
+                  return bmp
+              }
+
+              fun recognize(path: String): String {
+                  ensureData()
+                  val bmp = loadBitmap(path)
+                  val api = TessBaseAPI()
+                  try {
+                      if (!api.init(dataRoot.absolutePath, LANGS.joinToString("+"))) {
+                          error("OCR ইঞ্জিন চালু করা যায়নি")
+                      }
+                      api.setImage(bmp)
+                      return (api.utf8Text ?: "").trim()
+                  } finally {
+                      api.recycle()
+                      bmp.recycle()
+                  }
+              }
+          }
+          EOF_939249_2
+
+      - name: Write C++ files
+        run: |
+          set -e
+          mkdir -p "$(dirname 'android_overlay/cpp/CMakeLists.txt')"
+          cat > 'android_overlay/cpp/CMakeLists.txt' <<'EOF_489961_0'
+          cmake_minimum_required(VERSION 3.18)
+          project(translator_jni CXX)
+          set(CMAKE_CXX_STANDARD 17)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+          # ---- CTranslate2 (CPU only, ruy backend, no OpenMP) ----
+          set(WITH_MKL OFF CACHE BOOL "" FORCE)
+          set(WITH_DNNL OFF CACHE BOOL "" FORCE)
+          set(WITH_ACCELERATE OFF CACHE BOOL "" FORCE)
+          set(WITH_OPENBLAS OFF CACHE BOOL "" FORCE)
+          set(WITH_RUY ON CACHE BOOL "" FORCE)
+          set(ENABLE_CPU_DISPATCH OFF CACHE BOOL "" FORCE)
+          set(WITH_CUDA OFF CACHE BOOL "" FORCE)
+          set(OPENMP_RUNTIME NONE CACHE STRING "" FORCE)
+          set(BUILD_CLI OFF CACHE BOOL "" FORCE)
+          set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+          set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+          add_subdirectory(third_party/CTranslate2 ctranslate2_build)
+
+          # ---- SentencePiece ----
+          set(SPM_ENABLE_SHARED OFF CACHE BOOL "" FORCE)
+          set(SPM_BUILD_TEST OFF CACHE BOOL "" FORCE)
+          add_subdirectory(third_party/sentencepiece spm_build)
+
+          add_library(translator_jni SHARED translator_jni.cpp)
+          target_include_directories(translator_jni PRIVATE
+            third_party/CTranslate2/include
+            third_party/sentencepiece/src)
+          target_link_libraries(translator_jni PRIVATE ctranslate2 sentencepiece-static log)
+          EOF_489961_0
+          mkdir -p "$(dirname 'android_overlay/cpp/translator_jni.cpp')"
+          cat > 'android_overlay/cpp/translator_jni.cpp' <<'EOF_165515_1'
+          #include <jni.h>
+          #include <memory>
+          #include <mutex>
+          #include <string>
+          #include <vector>
+
+          #include <ctranslate2/translator.h>
+          #include <sentencepiece_processor.h>
+
+          namespace {
+          std::mutex g_mu;
+          std::unique_ptr<ctranslate2::Translator> g_tr;
+          std::unique_ptr<sentencepiece::SentencePieceProcessor> g_sp;
+
+          std::string lang_code(const std::string& s) {
+            return s == "bn" ? "ben_Beng" : "eng_Latn";
+          }
+
+          std::string to_str(JNIEnv* env, jstring js) {
+            const char* c = env->GetStringUTFChars(js, nullptr);
+            std::string s(c);
+            env->ReleaseStringUTFChars(js, c);
+            return s;
+          }
+          }  // namespace
+
+          extern "C" JNIEXPORT jstring JNICALL
+          Java_com_fahad_engine_NativeEngine_nativeLoad(JNIEnv* env, jobject, jstring dir) {
+            std::lock_guard<std::mutex> lk(g_mu);
+            try {
+              std::string d = to_str(env, dir);
+              auto sp = std::make_unique<sentencepiece::SentencePieceProcessor>();
+              auto st = sp->Load(d + "/sentencepiece.bpe.model");
+              if (!st.ok()) return env->NewStringUTF(("spm: " + st.ToString()).c_str());
+              ctranslate2::ReplicaPoolConfig cfg;
+              cfg.num_threads_per_replica = 4;
+              g_tr = std::make_unique<ctranslate2::Translator>(
+                  d, ctranslate2::Device::CPU, ctranslate2::ComputeType::INT8,
+                  std::vector<int>{0}, cfg);
+              g_sp = std::move(sp);
+              return env->NewStringUTF("");  // empty = success
+            } catch (const std::exception& e) {
+              g_tr.reset();
+              g_sp.reset();
+              return env->NewStringUTF(e.what());
+            }
+          }
+
+          extern "C" JNIEXPORT void JNICALL
+          Java_com_fahad_engine_NativeEngine_nativeUnload(JNIEnv*, jobject) {
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_tr.reset();
+            g_sp.reset();
+          }
+
+          // Returns translation, or a string starting with "\u0001ERR:" on failure.
+          extern "C" JNIEXPORT jstring JNICALL
+          Java_com_fahad_engine_NativeEngine_nativeTranslate(JNIEnv* env, jobject,
+                                                             jstring text, jstring src,
+                                                             jstring tgt) {
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (!g_tr || !g_sp) return env->NewStringUTF("\x01" "ERR:model not loaded");
+            try {
+              std::string t = to_str(env, text);
+              std::string s = lang_code(to_str(env, src));
+              std::string g = lang_code(to_str(env, tgt));
+
+              std::vector<std::string> pieces;
+              g_sp->Encode(t, &pieces);
+              std::vector<std::string> source;
+              source.push_back(s);
+              source.insert(source.end(), pieces.begin(), pieces.end());
+              source.push_back("</s>");
+
+              ctranslate2::TranslationOptions opt;
+              opt.beam_size = 5;
+              opt.max_decoding_length = 256;
+              opt.repetition_penalty = 1.1f;
+
+              std::vector<std::vector<std::string>> batch;
+              batch.push_back(source);
+              std::vector<std::vector<std::string>> prefix;
+              prefix.push_back(std::vector<std::string>{g});
+              auto res = g_tr->translate_batch(batch, prefix, opt);
+              std::vector<std::string> out = res[0].output();
+              if (!out.empty() && out[0] == g) out.erase(out.begin());
+              std::string decoded;
+              g_sp->Decode(out, &decoded);
+              return env->NewStringUTF(decoded.c_str());
+            } catch (const std::exception& e) {
+              return env->NewStringUTF((std::string("\x01") + "ERR:" + e.what()).c_str());
+            }
+          }
+          EOF_165515_1
+
+      - name: Write build scripts
+        run: |
+          set -e
+          mkdir -p "$(dirname 'scripts/convert_models.py')"
+          cat > 'scripts/convert_models.py' <<'EOF_402962_0'
+          #!/usr/bin/env python3
+          """Convert NLLB-200 distilled 600M to CTranslate2 int8 and verify it.
+
+          Runs real test translations (en->bn, bn->en). Exits non-zero on any failure,
+          so the CI build fails instead of producing an APK with a broken model.
+
+          Usage: python scripts/convert_models.py --out models
+          """
+          import argparse
+          import re
+          import shutil
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          REPO = "facebook/nllb-200-distilled-600M"
+          BN = re.compile(r"[ঀ-৿]")
+          LATIN = re.compile(r"[A-Za-z]")
+
+          EN_TESTS = [
+              "Hello, how are you?",
+              "Where is the nearest hospital?",
+              "I would like to buy two tickets for tomorrow.",
+          ]
+          BN_TESTS = [
+              "আপনি কেমন আছেন?",
+              "নিকটতম হাসপাতাল কোথায়?",
+              "আমি আগামীকালের জন্য দুটি টিকিট কিনতে চাই।",
+          ]
+
+
+          def check(outputs, pattern, label):
+              good = all(o.strip() and pattern.search(o) for o in outputs)
+              print(f"[{label}] {'PASS' if good else 'FAIL'}: {outputs}", flush=True)
+              return good
+
+
+          def main():
+              ap = argparse.ArgumentParser()
+              ap.add_argument("--out", default="models")
+              args = ap.parse_args()
+
+              import ctranslate2
+              import sentencepiece as spm
+              from huggingface_hub import hf_hub_download
+
+              out = Path(args.out) / "nllb" / "nllb-600m"
+              if out.exists():
+                  shutil.rmtree(out)
+              out.parent.mkdir(parents=True, exist_ok=True)
+
+              cmd = [
+                  "ct2-transformers-converter", "--model", REPO,
+                  "--quantization", "int8", "--output_dir", str(out), "--force",
+              ]
+              print("+", " ".join(cmd), flush=True)
+              subprocess.run(cmd, check=True)
+
+              spm_path = hf_hub_download(REPO, "sentencepiece.bpe.model")
+              shutil.copy(spm_path, out / "sentencepiece.bpe.model")
+              sp = spm.SentencePieceProcessor(model_file=spm_path)
+              tr = ctranslate2.Translator(str(out), device="cpu", compute_type="int8")
+
+              def translate(texts, src, tgt):
+                  toks = [[src] + sp.encode(t, out_type=str) + ["</s>"] for t in texts]
+                  res = tr.translate_batch(
+                      toks, target_prefix=[[tgt]] * len(texts),
+                      beam_size=5, max_decoding_length=256)
+                  return [sp.decode(r.hypotheses[0][1:]) for r in res]
+
+              a = translate(EN_TESTS, "eng_Latn", "ben_Beng")
+              b = translate(BN_TESTS, "ben_Beng", "eng_Latn")
+              if not (check(a, BN, "en->bn") and check(b, LATIN, "bn->en")):
+                  sys.exit("verification failed")
+
+              needed = ["model.bin", "config.json", "sentencepiece.bpe.model"]
+              missing = [n for n in needed if not (out / n).exists()]
+              if missing:
+                  sys.exit(f"missing files: {missing}")
+              print("MODEL OK:", sorted(p.name for p in out.iterdir()))
+
+
+          if __name__ == "__main__":
+              main()
+          EOF_402962_0
+          mkdir -p "$(dirname 'scripts/patch_gradle.py')"
+          cat > 'scripts/patch_gradle.py' <<'EOF_427986_1'
+          #!/usr/bin/env python3
+          """Patch the app-level Gradle file generated by `flutter create`.
+
+          Adds: native CMake build, arm64-only ABI, and noCompress for model assets.
+          Usage: python scripts/patch_gradle.py android/app
+          """
+          import re
+          import sys
+          from pathlib import Path
+
+          app = Path(sys.argv[1])
+          kts = app / "build.gradle.kts"
+          groovy = app / "build.gradle"
+
+          KTS_BLOCK = '''
+              defaultConfig {
+                  ndk { abiFilters += listOf("arm64-v8a") }
+                  externalNativeBuild {
+                      cmake { arguments += listOf("-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release") }
+                  }
+              }
+              externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }
+              androidResources { noCompress += listOf("bin", "json", "txt", "model", "vocab", "traineddata") }
+              packaging { jniLibs { pickFirsts.add("**/libc++_shared.so") } }
+          '''
+
+          KTS_DEPS = '''
+          dependencies {
+              implementation("cz.adaptive:tesseract4android:4.7.0")
+          }
+          '''
+
+          GROOVY_BLOCK = '''
+              defaultConfig {
+                  ndk { abiFilters "arm64-v8a" }
+                  externalNativeBuild {
+                      cmake { arguments "-DANDROID_STL=c++_shared", "-DCMAKE_BUILD_TYPE=Release" }
+                  }
+              }
+              externalNativeBuild { cmake { path "src/main/cpp/CMakeLists.txt" } }
+              androidResources { noCompress "bin", "json", "txt", "model", "vocab", "traineddata" }
+              packaging { jniLibs { pickFirsts.add("**/libc++_shared.so") } }
+          '''
+
+          GROOVY_DEPS = '''
+          dependencies {
+              implementation "cz.adaptive:tesseract4android:4.7.0"
+          }
+          '''
+
+          if kts.exists():
+              f, block, deps = kts, KTS_BLOCK, KTS_DEPS
+          elif groovy.exists():
+              f, block, deps = groovy, GROOVY_BLOCK, GROOVY_DEPS
+          else:
+              sys.exit("no app build.gradle(.kts) found in " + str(app))
+
+          src = f.read_text()
+          if "src/main/cpp/CMakeLists.txt" in src:
+              print("already patched")
+              sys.exit(0)
+
+          new, n = re.subn(r"(^android\s*\{[^\n]*\n)", lambda m: m.group(1) + block,
+                           src, count=1, flags=re.M)
+          if n != 1:
+              sys.exit("could not find `android {` block in " + str(f))
+          f.write_text(new.rstrip("\n") + "\n" + deps)
+          print("patched", f)
+          EOF_427986_1
+
+      - name: Install model conversion dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install ctranslate2 transformers sentencepiece sacremoses huggingface_hub accelerate
+
+      - name: Convert and verify translation model (NLLB-600M, int8)
+        run: python scripts/convert_models.py --out models
+
+      - name: Apply native code, OCR data and model into the app
+        run: |
+          set -e
+          APP=android/app/src/main
+          rm -f $APP/kotlin/com/fahad/offline_translator/MainActivity.kt
+          mkdir -p $APP/kotlin/com/fahad/offline_translator $APP/kotlin/com/fahad/engine \
+                   $APP/cpp $APP/assets/models $APP/assets/tessdata
+          cp android_overlay/kotlin/MainActivity.kt $APP/kotlin/com/fahad/offline_translator/
+          cp android_overlay/kotlin/engine/*.kt $APP/kotlin/com/fahad/engine/
+          cp android_overlay/cpp/* $APP/cpp/
+          python scripts/patch_gradle.py android/app
+          git clone --depth 1 --branch v4.5.0 --recursive --shallow-submodules \
+            https://github.com/OpenNMT/CTranslate2.git $APP/cpp/third_party/CTranslate2
+          git clone --depth 1 --branch v0.2.0 \
+            https://github.com/google/sentencepiece.git $APP/cpp/third_party/sentencepiece
+          for l in ben eng; do
+            curl -fL --retry 5 --retry-delay 5 -o $APP/assets/tessdata/$l.traineddata \
+              https://github.com/tesseract-ocr/tessdata_best/raw/main/$l.traineddata
+            test "$(stat -c %s $APP/assets/tessdata/$l.traineddata)" -gt 1000000
+          done
+          cp -r models/nllb $APP/assets/models/
+          ls -R $APP/assets | head -30
+
+      - name: Build APK
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64
+
+      - name: APK size check
+        run: |
+          ls -la build/app/outputs/flutter-apk/
+          size=$(stat -c %s build/app/outputs/flutter-apk/app-release.apk)
+          echo "APK bytes: $size"
+          test "$size" -lt 2000000000
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-translator-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14
+          compression-level: 0
