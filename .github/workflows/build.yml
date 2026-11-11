@@ -6,7 +6,7 @@
 # the APK (model + OCR data inside, fully offline) and uploads it as an artifact.
 # Any failing step stops the build, so a broken APK is never produced.
 
-name: Build Offline Translator APK
+name: Build Offline Translator APK৩৮৩৭৩৭২৭৩৬৩৭২৭২৬৩৬২৬২৭৩৭৭৩৮২৮৪৭৩৭
 
 on:
   workflow_dispatch:
