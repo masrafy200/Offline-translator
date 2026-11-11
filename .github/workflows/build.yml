@@ -1,0 +1,476 @@
+# Offline Translator (Bangla <-> English) - ONE-FILE BUILD
+#
+# How to use: put ONLY this file in a GitHub repo at .github/workflows/build.yml,
+# then Actions tab -> "Build Offline Translator APK" -> Run workflow.
+# It writes all app code itself, converts + tests the translation model, builds
+# the APK (model + OCR data inside, fully offline) and uploads it as an artifact.
+# Any failing step stops the build, so a broken APK is never produced.
+
+name: Build Offline Translator APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android/sdk/system-images || true
+          df -h /
+
+      - name: Install Android CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.22.1"
+
+      - name: Create Flutter Android project
+        run: |
+          flutter create --platforms=android --org com.fahad --project-name offline_translator .
+          rm -rf test
+
+      - name: Write app UI files
+        run: |
+          set -e
+          mkdir -p "$(dirname 'pubspec.yaml')"
+          cat > 'pubspec.yaml' <<'EOF_442024_0'
+          name: offline_translator
+          description: অফলাইন বাংলা-ইংরেজি অনুবাদক
+          publish_to: "none"
+          version: 0.1.0+1
+
+          environment:
+            sdk: ">=3.3.0 <4.0.0"
+
+          dependencies:
+            flutter:
+              sdk: flutter
+            image_picker: ^1.1.2
+
+          flutter:
+            uses-material-design: true
+          EOF_442024_0
+          mkdir -p "$(dirname 'lib/main.dart')"
+          cat > 'lib/main.dart' <<'EOF_303564_1'
+          import 'package:flutter/material.dart';
+          import 'package:flutter/services.dart';
+          import 'package:image_picker/image_picker.dart';
+
+          void main() => runApp(const TranslatorApp());
+
+          class TranslatorApp extends StatelessWidget {
+            const TranslatorApp({super.key});
+
+            @override
+            Widget build(BuildContext context) => MaterialApp(
+                  title: 'অফলাইন অনুবাদক',
+                  debugShowCheckedModeBanner: false,
+                  theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
+                  home: const TranslateScreen(),
+                );
+          }
+
+          class TranslateScreen extends StatefulWidget {
+            const TranslateScreen({super.key});
+
+            @override
+            State<TranslateScreen> createState() => _TranslateScreenState();
+          }
+
+          class _TranslateScreenState extends State<TranslateScreen> {
+            // Native engine (Kotlin + CTranslate2) is attached in step 2.
+            static const _channel = MethodChannel('offline_translator/engine');
+
+            final _input = TextEditingController();
+            bool _bnToEn = true;
+            bool _busy = false;
+            bool _ready = false;
+            double _progress = 0;
+            String _error = '';
+            String _output = '';
+
+            @override
+            void initState() {
+              super.initState();
+              _channel.setMethodCallHandler((call) async {
+                if (call.method == 'progress' && mounted) {
+                  setState(() => _progress = (call.arguments as num).toDouble());
+                }
+              });
+              _prepare();
+            }
+
+            Future<void> _prepare() async {
+              try {
+                await _channel.invokeMethod('prepare');
+                if (mounted) setState(() => _ready = true);
+              } on PlatformException catch (e) {
+                if (mounted) setState(() => _error = 'ইঞ্জিন চালু করা যায়নি: ${e.message}');
+              }
+            }
+
+            final _picker = ImagePicker();
+            bool _ocrBusy = false;
+
+            Future<void> _scan(ImageSource source) async {
+              try {
+                final file = await _picker.pickImage(source: source);
+                if (file == null) return;
+                setState(() {
+                  _ocrBusy = true;
+                  _output = '';
+                });
+                final text = await _channel
+                    .invokeMethod<String>('ocr', {'path': file.path}) ?? '';
+                if (!mounted) return;
+                if (text.isEmpty) {
+                  setState(() => _output = 'ছবিতে কোনো লেখা পাওয়া যায়নি।');
+                  return;
+                }
+                // Auto-detect direction: mostly Bengali letters => bn -> en.
+                final bn = RegExp(r'[ঀ-৿]').allMatches(text).length;
+                final latin = RegExp(r'[A-Za-z]').allMatches(text).length;
+                setState(() {
+                  _input.text = text; // editable: fix OCR mistakes before translating
+                  _bnToEn = bn >= latin;
+                });
+              } on PlatformException catch (e) {
+                if (mounted) setState(() => _output = 'OCR ত্রুটি: ${e.message}');
+              } finally {
+                if (mounted) setState(() => _ocrBusy = false);
+              }
+            }
+
+            Future<void> _translate() async {
+              final text = _input.text.trim();
+              if (text.isEmpty) return;
+              setState(() {
+                _busy = true;
+                _output = '';
+              });
+              try {
+                final res = await _channel.invokeMethod<String>('translate', {
+                  'text': text,
+                  'src': _bnToEn ? 'bn' : 'en',
+                  'tgt': _bnToEn ? 'en' : 'bn',
+                });
+                setState(() => _output = res ?? '');
+              } on MissingPluginException {
+                setState(() => _output = 'অনুবাদ ইঞ্জিন এখনো যুক্ত হয়নি (ধাপ ২)।');
+              } on PlatformException catch (e) {
+                setState(() => _output = 'ত্রুটি: ${e.message}');
+              } finally {
+                setState(() => _busy = false);
+              }
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              if (!_ready) {
+                return Scaffold(
+                  body: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Center(
+                      child: _error.isNotEmpty
+                          ? SelectableText(_error)
+                          : Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text('প্রথমবার প্রস্তুত হচ্ছে (অফলাইন, একবারই)…'),
+                                const SizedBox(height: 16),
+                                LinearProgressIndicator(value: _progress),
+                              ],
+                            ),
+                    ),
+                  ),
+                );
+              }
+              final from = _bnToEn ? 'বাংলা' : 'English';
+              final to = _bnToEn ? 'English' : 'বাংলা';
+              return Scaffold(
+                appBar: AppBar(title: const Text('অফলাইন অনুবাদক')),
+                body: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(from, style: Theme.of(context).textTheme.titleMedium),
+                          IconButton(
+                            icon: const Icon(Icons.swap_horiz),
+                            onPressed: () => setState(() => _bnToEn = !_bnToEn),
+                          ),
+                          Text(to, style: Theme.of(context).textTheme.titleMedium),
+                        ],
+                      ),
+                      TextField(
+                        controller: _input,
+                        maxLines: 6,
+                        decoration: const InputDecoration(
+                          hintText: 'এখানে লিখুন…',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _ocrBusy ? null : () => _scan(ImageSource.camera),
+                              icon: const Icon(Icons.photo_camera),
+                              label: const Text('ক্যামেরা'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _ocrBusy ? null : () => _scan(ImageSource.gallery),
+                              icon: const Icon(Icons.image),
+                              label: const Text('ছবি'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_ocrBusy) ...[
+                        const SizedBox(height: 8),
+                        const LinearProgressIndicator(),
+                        const Text('লেখা পড়া হচ্ছে…', textAlign: TextAlign.center),
+                      ],
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: _busy ? null : _translate,
+                        child: Text(_busy ? 'অনুবাদ হচ্ছে…' : 'অনুবাদ করুন'),
+                      ),
+                      const SizedBox(height: 16),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          child: SelectableText(
+                            _output,
+                            style: const TextStyle(fontSize: 18),
+                          ),
+                        ),
+                      ),
+                      const Text(
+                        'AI অনুবাদ, ভুল থাকতে পারে',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.grey),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+          }
+          EOF_303564_1
+
+      - name: Write Kotlin files
+        run: |
+          set -e
+          mkdir -p "$(dirname 'android_overlay/kotlin/MainActivity.kt')"
+          cat > 'android_overlay/kotlin/MainActivity.kt' <<'EOF_812930_0'
+          package com.fahad.offline_translator
+
+          import com.fahad.engine.NativeEngine
+          import com.fahad.engine.OcrEngine
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodCall
+          import io.flutter.plugin.common.MethodChannel
+          import android.os.Handler
+          import android.os.Looper
+          import java.util.concurrent.Executors
+
+          class MainActivity : FlutterActivity() {
+              private val worker = Executors.newSingleThreadExecutor()
+              private val ui = Handler(Looper.getMainLooper())
+              private lateinit var engine: NativeEngine
+              private lateinit var channel: MethodChannel
+
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+                  super.configureFlutterEngine(flutterEngine)
+                  engine = NativeEngine(applicationContext)
+                  channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
+                      "offline_translator/engine")
+                  channel.setMethodCallHandler { call, result -> handle(call, result) }
+              }
+
+              private fun handle(call: MethodCall, result: MethodChannel.Result) {
+                  when (call.method) {
+                      "prepare" -> worker.execute {
+                          try {
+                              engine.prepare { p -> ui.post { channel.invokeMethod("progress", p.toDouble()) } }
+                              ui.post { result.success(true) }
+                          } catch (e: Throwable) {
+                              ui.post { result.error("PREPARE", e.message ?: e.toString(), null) }
+                          }
+                      }
+                      "translate" -> worker.execute {
+                          try {
+                              val r = engine.translate(
+                                  call.argument<String>("text")!!,
+                                  call.argument<String>("src")!!,
+                                  call.argument<String>("tgt")!!)
+                              ui.post { result.success(r) }
+                          } catch (e: Throwable) {
+                              ui.post { result.error("TRANSLATE", e.message ?: e.toString(), null) }
+                          }
+                      }
+                      "ocr" -> worker.execute {
+                          try {
+                              val r = OcrEngine(applicationContext).recognize(call.argument<String>("path")!!)
+                              ui.post { result.success(r) }
+                          } catch (e: Throwable) {
+                              ui.post { result.error("OCR", e.message ?: e.toString(), null) }
+                          }
+                      }
+                      else -> result.notImplemented()
+                  }
+              }
+
+              override fun onDestroy() {
+                  engine.release()
+                  super.onDestroy()
+              }
+          }
+          EOF_812930_0
+          mkdir -p "$(dirname 'android_overlay/kotlin/engine/NativeEngine.kt')"
+          cat > 'android_overlay/kotlin/engine/NativeEngine.kt' <<'EOF_777717_1'
+          package com.fahad.engine
+
+          import android.content.Context
+          import java.io.File
+
+          /** Wraps the CTranslate2 + SentencePiece JNI library. One model at a time. */
+          class NativeEngine(private val ctx: Context) {
+              companion object {
+                  init { System.loadLibrary("translator_jni") }
+                  private const val ASSET_DIR = "models/nllb/nllb-600m"
+                  private const val MARKER = ".copied_ok"
+              }
+
+              private external fun nativeLoad(dir: String): String
+              private external fun nativeUnload()
+              private external fun nativeTranslate(text: String, src: String, tgt: String): String
+
+              private val modelDir get() = File(ctx.filesDir, "nllb-600m")
+              @Volatile private var loaded = false
+
+              /** First launch: copy model from APK assets to internal storage (offline, once). */
+              fun prepare(onProgress: (Float) -> Unit) {
+                  if (!File(modelDir, MARKER).exists()) {
+                      modelDir.deleteRecursively()
+                      modelDir.mkdirs()
+                      val names = ctx.assets.list(ASSET_DIR) ?: emptyArray()
+                      if (names.isEmpty()) error("মডেল ফাইল APK-তে পাওয়া যায়নি")
+                      val sizes = names.map { n ->
+                          try { ctx.assets.openFd("$ASSET_DIR/$n").use { it.length } }
+                          catch (e: Exception) { 1L }  // compressed asset: size unknown
+                      }
+                      val total = sizes.sum().toFloat()
+                      var done = 0L
+                      val buf = ByteArray(1 shl 20)
+                      for (n in names) {
+                          ctx.assets.open("$ASSET_DIR/$n").use { input ->
+                              File(modelDir, n).outputStream().use { out ->
+                                  while (true) {
+                                      val r = input.read(buf)
+                                      if (r < 0) break
+                                      out.write(buf, 0, r)
+                                      done += r
+                                      onProgress((done / total).coerceAtMost(1f))
+                                  }
+                              }
+                          }
+                      }
+                      File(modelDir, MARKER).writeText("ok")
+                  }
+                  if (!loaded) {
+                      val err = nativeLoad(modelDir.absolutePath)
+                      if (err.isNotEmpty()) error(err)
+                      loaded = true
+                  }
+                  onProgress(1f)
+              }
+
+              fun translate(text: String, src: String, tgt: String): String {
+                  check(loaded) { "ইঞ্জিন প্রস্তুত নয়" }
+                  val out = StringBuilder()
+                  for (s in splitSentences(text)) {
+                      val r = nativeTranslate(s, src, tgt)
+                      if (r.startsWith("\u0001ERR:")) error(r.removePrefix("\u0001ERR:"))
+                      if (out.isNotEmpty()) out.append(' ')
+                      out.append(r)
+                  }
+                  return out.toString()
+              }
+
+              fun release() { if (loaded) { nativeUnload(); loaded = false } }
+
+              /** Sentence-by-sentence translation is more accurate than long blocks. */
+              private fun splitSentences(t: String): List<String> =
+                  t.split(Regex("(?<=[.!?।\\n])\\s+"))
+                      .map { it.trim() }
+                      .filter { it.isNotEmpty() }
+          }
+          EOF_777717_1
+          mkdir -p "$(dirname 'android_overlay/kotlin/engine/OcrEngine.kt')"
+          cat > 'android_overlay/kotlin/engine/OcrEngine.kt' <<'EOF_939249_2'
+          package com.fahad.engine
+
+          import android.content.Context
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.graphics.Matrix
+          import android.media.ExifInterface
+          import com.googlecode.tesseract.android.TessBaseAPI
+          import java.io.File
+
+          /** Offline OCR: Tesseract (tessdata_best) Bengali + English. Loaded per call, freed after. */
+          class OcrEngine(private val ctx: Context) {
+              companion object {
+                  private const val ASSET_DIR = "tessdata"
+                  private val LANGS = listOf("ben", "eng")
+                  private const val MAX_EDGE = 3000
+              }
+
+              private val dataRoot get() = File(ctx.filesDir, "tess")      // contains tessdata/
+              private val tessDir get() = File(dataRoot, "tessdata")
+
+              private fun ensureData() {
+                  tessDir.mkdirs()
+                  for (l in LANGS) {
+                      val out = File(tessDir, "$l.traineddata")
+                      val expected = try {
+                          ctx.assets.openFd("$ASSET_DIR/$l.traineddata").use { it.length }
+                      } catch (e: Exception) { -1L }
+                      if (out.exists() && (expected < 0 || out.length() == expected)) continue
+                      ctx.assets.open("$ASSET_DIR/$l.traineddata").use { i ->
+                          out.outputStream().use { o -> i.copyTo(o, 1 shl 20) }
+                      }
+                  }
+              }
+
+              private fun loadBitmap(path: String): Bitmap {
+                  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                  BitmapFactory.decodeFile(path, bounds)
+                  var sample = 1
+                  while (max
