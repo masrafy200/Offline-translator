@@ -50,11 +50,11 @@ jobs:
         run: |
           set -e
           mkdir -p "$(dirname 'pubspec.yaml')"
-          cat > 'pubspec.yaml' <<'EOF_402027_0'
+          cat > 'pubspec.yaml' <<'EOF_193291_0'
           name: offline_translator
           description: অফলাইন বাংলা-ইংরেজি অনুবাদক
           publish_to: "none"
-          version: 0.1.0+1
+          version: 0.2.0+2
 
           environment:
             sdk: ">=3.3.0 <4.0.0"
@@ -66,12 +66,53 @@ jobs:
 
           flutter:
             uses-material-design: true
-          EOF_402027_0
+            assets:
+              - assets/logo.png
+          EOF_193291_0
           mkdir -p "$(dirname 'lib/main.dart')"
-          cat > 'lib/main.dart' <<'EOF_8185_1'
+          cat > 'lib/main.dart' <<'EOF_685262_1'
+          import 'dart:async';
+          import 'dart:math';
+
           import 'package:flutter/material.dart';
           import 'package:flutter/services.dart';
           import 'package:image_picker/image_picker.dart';
+
+          const String kAppName = 'অনুবাদক';
+
+          // Motivational messages shown on the loading screens. A random order is used every time.
+          const List<String> kMotivations = <String>[
+            "ছোট ছোট চেষ্টাই একদিন বড় সাফল্য এনে দেয়।",
+            "আজকের একটু অনুশীলন কালকের আত্মবিশ্বাস হয়ে ফিরে আসে।",
+            "ভুল করা মানে হেরে যাওয়া নয়, ভুল মানে শেখার সুযোগ।",
+            "যে থামে না, সে একদিন ঠিকই পৌঁছে যায়।",
+            "নতুন একটা ভাষা মানে নতুন একটা জানালা। পৃথিবীটা তখন আরও বড় দেখায়।",
+            "'পারছি না' বলার আগে একবার বলে দেখুন, 'আরেকবার চেষ্টা করি।'",
+            "ধৈর্য আর অধ্যবসায় থাকলে অসম্ভবও সম্ভব হয়।",
+            "স্বপ্ন দেখুন, তারপর একটু একটু করে সেটাকে বাস্তব করুন।",
+            "প্রতিদিন মাত্র ১% করে এগোলেও এক বছরে অনেক দূর যাওয়া যায়।",
+            "কঠিন মনে হওয়া কাজও শুরু করলে অর্ধেক সহজ হয়ে যায়।",
+            "হাল ছাড়বেন না। আজকের কষ্টই কালকের গর্ব।",
+            "নিজের ওপর বিশ্বাস রাখুন। আপনি যতটা ভাবেন, তার চেয়েও বেশি পারেন।",
+            "সফলতার পথ সোজা নয়, কিন্তু প্রতিটি বাঁক আপনাকে আরও শক্ত করে।",
+            "আপনি যা শিখছেন, তা কেউ কেড়ে নিতে পারবে না।",
+            "যত বেশি ভাষা জানবেন, তত বেশি মানুষের মনের কাছে পৌঁছাতে পারবেন।",
+            "আজ যেটা কঠিন, কিছুদিন পর সেটাই অভ্যাস।",
+            "পড়ে যাওয়া লজ্জার নয়, আর না ওঠাটাই আফসোসের।",
+            "প্রতিটি নতুন শব্দ আপনার জগৎটাকে একটু একটু করে বড় করে।",
+            "ধীরে হলেও এগিয়ে চলুন। থেমে থাকার চেয়ে ধীরে চলা অনেক ভালো।",
+            "লক্ষ্য ঠিক রাখুন, বাকিটা সময় আর পরিশ্রম সামলে নেবে।",
+            "সবাই একদিন নতুন ছিল। শুরু করাটাই আসল সাহস।",
+            "আপনার চেষ্টা আজ কেউ না দেখলেও, ফল একদিন সবাই দেখবে।",
+            "ভয় পেলে শেখা থেমে যায়, সাহস করলে পথ খুলে যায়।",
+            "আজ নিজের সেরাটা দিন, কাল আরও ভালো করার সুযোগ পাবেন।",
+            "ছোট জয়গুলোও উদযাপন করুন, ওগুলোই বড় জয়ের সিঁড়ি।",
+            "জ্ঞান এমন সম্পদ, যা বিলালে কমে না, বরং বাড়ে।",
+            "চেষ্টা করতে করতেই মানুষ দক্ষ হয়ে ওঠে।",
+            "আপনি একা নন। প্রত্যেকেই কখনো না কখনো আটকে যায়, তারপর আবার এগোয়।",
+            "প্রতিটি অনুবাদ একটা সেতু, দুই ভাষার আর দুই মনের।",
+            "আজকের দিনটা নতুন, নতুন করে শুরু করার জন্য এর চেয়ে ভালো সময় আর নেই।",
+          ];
 
           void main() => runApp(const TranslatorApp());
 
@@ -79,12 +120,151 @@ jobs:
             const TranslatorApp({super.key});
 
             @override
-            Widget build(BuildContext context) => MaterialApp(
-                  title: 'অফলাইন অনুবাদক',
-                  debugShowCheckedModeBanner: false,
-                  theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
-                  home: const TranslateScreen(),
-                );
+            Widget build(BuildContext context) {
+              const seed = Color(0xFF0F766E);
+              return MaterialApp(
+                title: kAppName,
+                debugShowCheckedModeBanner: false,
+                themeMode: ThemeMode.system,
+                theme: ThemeData(
+                  colorSchemeSeed: seed,
+                  useMaterial3: true,
+                  brightness: Brightness.light,
+                ),
+                darkTheme: ThemeData(
+                  colorSchemeSeed: seed,
+                  useMaterial3: true,
+                  brightness: Brightness.dark,
+                ),
+                home: const TranslateScreen(),
+              );
+            }
+          }
+
+          /// Logo with a gentle "breathing" animation.
+          class PulseLogo extends StatefulWidget {
+            const PulseLogo({super.key, this.size = 96});
+
+            final double size;
+
+            @override
+            State<PulseLogo> createState() => _PulseLogoState();
+          }
+
+          class _PulseLogoState extends State<PulseLogo>
+              with SingleTickerProviderStateMixin {
+            late final AnimationController _controller;
+            late final Animation<double> _scale;
+
+            @override
+            void initState() {
+              super.initState();
+              _controller = AnimationController(
+                vsync: this,
+                duration: const Duration(milliseconds: 1400),
+              )..repeat(reverse: true);
+              _scale = Tween<double>(begin: 0.93, end: 1.07).animate(
+                CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+              );
+            }
+
+            @override
+            void dispose() {
+              _controller.dispose();
+              super.dispose();
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              return ScaleTransition(
+                scale: _scale,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(widget.size * 0.22),
+                  child: Image.asset(
+                    'assets/logo.png',
+                    width: widget.size,
+                    height: widget.size,
+                  ),
+                ),
+              );
+            }
+          }
+
+          /// A card with a random learning tip that changes every few seconds.
+          class TipBox extends StatefulWidget {
+            const TipBox({super.key});
+
+            @override
+            State<TipBox> createState() => _TipBoxState();
+          }
+
+          class _TipBoxState extends State<TipBox> {
+            late final List<String> _order;
+            int _index = 0;
+            Timer? _timer;
+
+            @override
+            void initState() {
+              super.initState();
+              _order = List<String>.from(kMotivations)..shuffle(Random());
+              _timer = Timer.periodic(const Duration(seconds: 6), (Timer t) {
+                if (mounted) {
+                  setState(() => _index = (_index + 1) % _order.length);
+                }
+              });
+            }
+
+            @override
+            void dispose() {
+              _timer?.cancel();
+              super.dispose();
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              final cs = Theme.of(context).colorScheme;
+              return Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: cs.secondaryContainer,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.auto_awesome,
+                            size: 20, color: cs.onSecondaryContainer),
+                        const SizedBox(width: 8),
+                        Text(
+                          'আজকের অনুপ্রেরণা',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: cs.onSecondaryContainer,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 500),
+                      child: Text(
+                        _order[_index],
+                        key: ValueKey<int>(_index),
+                        style: TextStyle(
+                          fontSize: 15,
+                          height: 1.5,
+                          color: cs.onSecondaryContainer,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }
           }
 
           class TranslateScreen extends StatefulWidget {
@@ -95,21 +275,23 @@ jobs:
           }
 
           class _TranslateScreenState extends State<TranslateScreen> {
-            // Native engine (Kotlin + CTranslate2) is attached in step 2.
-            static const _channel = MethodChannel('offline_translator/engine');
+            static const MethodChannel _channel =
+                MethodChannel('offline_translator/engine');
 
-            final _input = TextEditingController();
+            final TextEditingController _input = TextEditingController();
+            final ImagePicker _picker = ImagePicker();
+
             bool _bnToEn = true;
-            bool _busy = false;
             bool _ready = false;
             double _progress = 0;
             String _error = '';
             String _output = '';
+            String? _busyMsg;
 
             @override
             void initState() {
               super.initState();
-              _channel.setMethodCallHandler((call) async {
+              _channel.setMethodCallHandler((MethodCall call) async {
                 if (call.method == 'progress' && mounted) {
                   setState(() => _progress = (call.arguments as num).toDouble());
                 }
@@ -117,162 +299,455 @@ jobs:
               _prepare();
             }
 
+            @override
+            void dispose() {
+              _input.dispose();
+              super.dispose();
+            }
+
             Future<void> _prepare() async {
               try {
                 await _channel.invokeMethod('prepare');
-                if (mounted) setState(() => _ready = true);
+                if (!mounted) return;
+                setState(() => _ready = true);
+                _recoverLostPhoto();
               } on PlatformException catch (e) {
-                if (mounted) setState(() => _error = 'ইঞ্জিন চালু করা যায়নি: ${e.message}');
+                if (mounted) {
+                  setState(() => _error = 'ইঞ্জিন চালু করা যায়নি: ${e.message}');
+                }
               }
             }
 
-            final _picker = ImagePicker();
-            bool _ocrBusy = false;
+            /// If Android closed the app while the camera was open, the photo is
+            /// recovered here and handled exactly like a gallery image.
+            Future<void> _recoverLostPhoto() async {
+              try {
+                final LostDataResponse lost = await _picker.retrieveLostData();
+                if (lost.isEmpty) return;
+                final XFile? file = lost.file;
+                if (file != null) {
+                  await _runOcr(file.path);
+                }
+              } catch (_) {
+                // nothing to recover
+              }
+            }
 
             Future<void> _scan(ImageSource source) async {
+              if (_busyMsg != null) return;
               try {
-                final file = await _picker.pickImage(source: source);
+                // Free RAM first (the model reloads by itself when translating) so
+                // Android does not close the app while the camera is open.
+                await _channel.invokeMethod('release');
+                final XFile? file = await _picker.pickImage(
+                  source: source,
+                  maxWidth: 3000,
+                  maxHeight: 3000,
+                  imageQuality: 95,
+                );
                 if (file == null) return;
-                setState(() {
-                  _ocrBusy = true;
-                  _output = '';
-                });
-                final text = await _channel
-                    .invokeMethod<String>('ocr', {'path': file.path}) ?? '';
+                await _runOcr(file.path);
+              } catch (e) {
+                if (mounted) {
+                  setState(() {
+                    _busyMsg = null;
+                    _output = 'ছবি নেওয়া যায়নি: $e';
+                  });
+                }
+              }
+            }
+
+            Future<void> _runOcr(String path) async {
+              if (!mounted) return;
+              setState(() {
+                _busyMsg = 'ছবি থেকে লেখা পড়া হচ্ছে…';
+                _output = '';
+              });
+              try {
+                final String text =
+                    await _channel.invokeMethod<String>('ocr', {'path': path}) ?? '';
                 if (!mounted) return;
-                if (text.isEmpty) {
-                  setState(() => _output = 'ছবিতে কোনো লেখা পাওয়া যায়নি।');
+                if (text.trim().isEmpty) {
+                  setState(() {
+                    _busyMsg = null;
+                    _output = 'ছবিতে কোনো লেখা পাওয়া যায়নি। ভালো আলোয় স্পষ্ট ছবি তুলে আবার চেষ্টা করুন।';
+                  });
                   return;
                 }
-                // Auto-detect direction: mostly Bengali letters => bn -> en.
-                final bn = RegExp(r'[ঀ-৿]').allMatches(text).length;
-                final latin = RegExp(r'[A-Za-z]').allMatches(text).length;
+                // Mostly Bengali letters => bn -> en, otherwise en -> bn.
+                final int bn = RegExp(r'[ঀ-৿]').allMatches(text).length;
+                final int latin = RegExp(r'[A-Za-z]').allMatches(text).length;
                 setState(() {
+                  _busyMsg = null;
                   _input.text = text; // editable: fix OCR mistakes before translating
                   _bnToEn = bn >= latin;
                 });
               } on PlatformException catch (e) {
-                if (mounted) setState(() => _output = 'OCR ত্রুটি: ${e.message}');
-              } finally {
-                if (mounted) setState(() => _ocrBusy = false);
+                if (mounted) {
+                  setState(() {
+                    _busyMsg = null;
+                    _output = 'OCR ত্রুটি: ${e.message}';
+                  });
+                }
               }
             }
 
             Future<void> _translate() async {
-              final text = _input.text.trim();
-              if (text.isEmpty) return;
+              final String text = _input.text.trim();
+              if (text.isEmpty || _busyMsg != null) return;
+              FocusScope.of(context).unfocus();
               setState(() {
-                _busy = true;
+                _busyMsg = 'অনুবাদ হচ্ছে… (মডেল লোড হতে একটু সময় লাগতে পারে)';
                 _output = '';
               });
               try {
-                final res = await _channel.invokeMethod<String>('translate', {
+                final String? res = await _channel.invokeMethod<String>('translate', {
                   'text': text,
                   'src': _bnToEn ? 'bn' : 'en',
                   'tgt': _bnToEn ? 'en' : 'bn',
                 });
-                setState(() => _output = res ?? '');
-              } on MissingPluginException {
-                setState(() => _output = 'অনুবাদ ইঞ্জিন এখনো যুক্ত হয়নি (ধাপ ২)।');
+                if (!mounted) return;
+                setState(() {
+                  _busyMsg = null;
+                  _output = res ?? '';
+                });
               } on PlatformException catch (e) {
-                setState(() => _output = 'ত্রুটি: ${e.message}');
-              } finally {
-                setState(() => _busy = false);
+                if (mounted) {
+                  setState(() {
+                    _busyMsg = null;
+                    _output = 'ত্রুটি: ${e.message}';
+                  });
+                }
               }
+            }
+
+            Future<void> _paste() async {
+              final ClipboardData? data = await Clipboard.getData('text/plain');
+              final String? t = data?.text;
+              if (t != null && t.isNotEmpty && mounted) {
+                setState(() => _input.text = t);
+              }
+            }
+
+            Future<void> _copy() async {
+              await Clipboard.setData(ClipboardData(text: _output));
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('কপি করা হয়েছে')),
+              );
+            }
+
+            // ------------------------------------------------------------------ UI
+
+            Widget _loadingScreen() {
+              final String pct = (_progress * 100).clamp(0, 100).toStringAsFixed(0);
+              return Scaffold(
+                body: Container(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF14B8A6), Color(0xFF2563EB), Color(0xFF7C3AED)],
+                    ),
+                  ),
+                  child: SafeArea(
+                    child: Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const PulseLogo(size: 112),
+                            const SizedBox(height: 18),
+                            const Text(
+                              kAppName,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            const Text(
+                              'অফলাইন বাংলা ও English অনুবাদক',
+                              style: TextStyle(color: Colors.white70, fontSize: 14),
+                            ),
+                            const SizedBox(height: 28),
+                            if (_error.isNotEmpty) ...[
+                              Text(
+                                _error,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                              const SizedBox(height: 12),
+                              FilledButton(
+                                onPressed: () {
+                                  setState(() {
+                                    _error = '';
+                                    _progress = 0;
+                                  });
+                                  _prepare();
+                                },
+                                child: const Text('আবার চেষ্টা করুন'),
+                              ),
+                            ] else ...[
+                              const Text(
+                                'প্রস্তুত হচ্ছে… প্রথমবার একটু সময় লাগে (অফলাইন)',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Colors.white),
+                              ),
+                              const SizedBox(height: 12),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: LinearProgressIndicator(
+                                  value: _progress > 0 ? _progress : null,
+                                  minHeight: 10,
+                                  backgroundColor: Colors.white24,
+                                ),
+                              ),
+                              if (_progress > 0) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  '$pct%',
+                                  style: const TextStyle(color: Colors.white70),
+                                ),
+                              ],
+                            ],
+                            const SizedBox(height: 28),
+                            const TipBox(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            Widget _languageBar(ColorScheme cs) {
+              final String from = _bnToEn ? 'বাংলা' : 'English';
+              final String to = _bnToEn ? 'English' : 'বাংলা';
+              final TextStyle style = TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                color: cs.primary,
+              );
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(child: Center(child: Text(from, style: style))),
+                    IconButton.filledTonal(
+                      tooltip: 'ভাষা উল্টান',
+                      onPressed: () => setState(() => _bnToEn = !_bnToEn),
+                      icon: const Icon(Icons.swap_horiz),
+                    ),
+                    Expanded(child: Center(child: Text(to, style: style))),
+                  ],
+                ),
+              );
+            }
+
+            Widget _inputCard(ColorScheme cs) {
+              return Container(
+                padding: const EdgeInsets.fromLTRB(16, 10, 8, 4),
+                decoration: BoxDecoration(
+                  color: cs.surface,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: cs.outlineVariant),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: _input,
+                      minLines: 5,
+                      maxLines: 10,
+                      style: const TextStyle(fontSize: 18, height: 1.4),
+                      decoration: const InputDecoration(
+                        border: InputBorder.none,
+                        hintText: 'এখানে লিখুন, পেস্ট করুন অথবা ছবি থেকে নিন…',
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        TextButton.icon(
+                          onPressed: _paste,
+                          icon: const Icon(Icons.content_paste, size: 18),
+                          label: const Text('পেস্ট'),
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: 'মুছে ফেলুন',
+                          onPressed: () => setState(() {
+                            _input.clear();
+                            _output = '';
+                          }),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            Widget _scanButtons() {
+              return Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed:
+                          _busyMsg != null ? null : () => _scan(ImageSource.camera),
+                      icon: const Icon(Icons.photo_camera),
+                      label: const Text('ক্যামেরা'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed:
+                          _busyMsg != null ? null : () => _scan(ImageSource.gallery),
+                      icon: const Icon(Icons.image),
+                      label: const Text('ছবি'),
+                    ),
+                  ),
+                ],
+              );
+            }
+
+            Widget _busyCard(ColorScheme cs) {
+              return Column(
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: Column(
+                      children: [
+                        const SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: CircularProgressIndicator(strokeWidth: 4),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          _busyMsg ?? '',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const TipBox(),
+                ],
+              );
+            }
+
+            Widget _resultCard(ColorScheme cs) {
+              return Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
+                decoration: BoxDecoration(
+                  color: cs.primaryContainer,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.translate, size: 18, color: cs.onPrimaryContainer),
+                        const SizedBox(width: 6),
+                        Text(
+                          'অনুবাদ',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: cs.onPrimaryContainer,
+                          ),
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: 'কপি',
+                          onPressed: _copy,
+                          icon: Icon(Icons.copy, size: 20, color: cs.onPrimaryContainer),
+                        ),
+                      ],
+                    ),
+                    SelectableText(
+                      _output,
+                      style: TextStyle(
+                        fontSize: 20,
+                        height: 1.45,
+                        color: cs.onPrimaryContainer,
+                      ),
+                    ),
+                  ],
+                ),
+              );
             }
 
             @override
             Widget build(BuildContext context) {
               if (!_ready) {
-                return Scaffold(
-                  body: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Center(
-                      child: _error.isNotEmpty
-                          ? SelectableText(_error)
-                          : Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Text('প্রথমবার প্রস্তুত হচ্ছে (অফলাইন, একবারই)…'),
-                                const SizedBox(height: 16),
-                                LinearProgressIndicator(value: _progress),
-                              ],
-                            ),
-                    ),
-                  ),
-                );
+                return _loadingScreen();
               }
-              final from = _bnToEn ? 'বাংলা' : 'English';
-              final to = _bnToEn ? 'English' : 'বাংলা';
+              final ColorScheme cs = Theme.of(context).colorScheme;
               return Scaffold(
-                appBar: AppBar(title: const Text('অফলাইন অনুবাদক')),
-                body: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                appBar: AppBar(
+                  titleSpacing: 14,
+                  title: Row(
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(from, style: Theme.of(context).textTheme.titleMedium),
-                          IconButton(
-                            icon: const Icon(Icons.swap_horiz),
-                            onPressed: () => setState(() => _bnToEn = !_bnToEn),
-                          ),
-                          Text(to, style: Theme.of(context).textTheme.titleMedium),
-                        ],
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(9),
+                        child: Image.asset('assets/logo.png', width: 34, height: 34),
                       ),
-                      TextField(
-                        controller: _input,
-                        maxLines: 6,
-                        decoration: const InputDecoration(
-                          hintText: 'এখানে লিখুন…',
-                          border: OutlineInputBorder(),
-                        ),
+                      const SizedBox(width: 10),
+                      const Text(
+                        kAppName,
+                        style: TextStyle(fontWeight: FontWeight.w800),
                       ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _ocrBusy ? null : () => _scan(ImageSource.camera),
-                              icon: const Icon(Icons.photo_camera),
-                              label: const Text('ক্যামেরা'),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _ocrBusy ? null : () => _scan(ImageSource.gallery),
-                              icon: const Icon(Icons.image),
-                              label: const Text('ছবি'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (_ocrBusy) ...[
-                        const SizedBox(height: 8),
-                        const LinearProgressIndicator(),
-                        const Text('লেখা পড়া হচ্ছে…', textAlign: TextAlign.center),
-                      ],
+                    ],
+                  ),
+                ),
+                body: SafeArea(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    children: [
+                      _languageBar(cs),
+                      const SizedBox(height: 14),
+                      _inputCard(cs),
                       const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: _busy ? null : _translate,
-                        child: Text(_busy ? 'অনুবাদ হচ্ছে…' : 'অনুবাদ করুন'),
+                      _scanButtons(),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(54),
+                        ),
+                        onPressed: _busyMsg != null ? null : _translate,
+                        icon: const Icon(Icons.translate),
+                        label: const Text(
+                          'অনুবাদ করুন',
+                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                        ),
                       ),
                       const SizedBox(height: 16),
-                      Expanded(
-                        child: SingleChildScrollView(
-                          child: SelectableText(
-                            _output,
-                            style: const TextStyle(fontSize: 18),
-                          ),
+                      if (_busyMsg != null) _busyCard(cs),
+                      if (_busyMsg == null && _output.isNotEmpty) _resultCard(cs),
+                      const SizedBox(height: 18),
+                      Center(
+                        child: Text(
+                          'AI অনুবাদ, ভুল থাকতে পারে',
+                          style: TextStyle(color: cs.outline, fontSize: 12),
                         ),
-                      ),
-                      const Text(
-                        'AI অনুবাদ, ভুল থাকতে পারে',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.grey),
                       ),
                     ],
                   ),
@@ -280,13 +755,13 @@ jobs:
               );
             }
           }
-          EOF_8185_1
+          EOF_685262_1
 
       - name: Write Kotlin files
         run: |
           set -e
           mkdir -p "$(dirname 'android_overlay/kotlin/MainActivity.kt')"
-          cat > 'android_overlay/kotlin/MainActivity.kt' <<'EOF_880409_0'
+          cat > 'android_overlay/kotlin/MainActivity.kt' <<'EOF_909537_0'
           package com.fahad.offline_translator
 
           import com.fahad.engine.NativeEngine
@@ -323,8 +798,17 @@ jobs:
                               ui.post { result.error("PREPARE", e.message ?: e.toString(), null) }
                           }
                       }
+                      "release" -> worker.execute {
+                          try {
+                              engine.release()
+                              ui.post { result.success(true) }
+                          } catch (e: Throwable) {
+                              ui.post { result.error("RELEASE", e.message ?: e.toString(), null) }
+                          }
+                      }
                       "translate" -> worker.execute {
                           try {
+                              engine.ensureLoaded()
                               val r = engine.translate(
                                   call.argument<String>("text")!!,
                                   call.argument<String>("src")!!,
@@ -336,6 +820,7 @@ jobs:
                       }
                       "ocr" -> worker.execute {
                           try {
+                              engine.release() // free RAM for OCR; the model reloads on the next translate
                               val r = OcrEngine(applicationContext).recognize(call.argument<String>("path")!!)
                               ui.post { result.success(r) }
                           } catch (e: Throwable) {
@@ -351,9 +836,9 @@ jobs:
                   super.onDestroy()
               }
           }
-          EOF_880409_0
+          EOF_909537_0
           mkdir -p "$(dirname 'android_overlay/kotlin/engine/NativeEngine.kt')"
-          cat > 'android_overlay/kotlin/engine/NativeEngine.kt' <<'EOF_163520_1'
+          cat > 'android_overlay/kotlin/engine/NativeEngine.kt' <<'EOF_406548_1'
           package com.fahad.engine
 
           import android.content.Context
@@ -411,6 +896,11 @@ jobs:
                   onProgress(1f)
               }
 
+              /** Reloads the model if it was released (e.g. to free RAM for the camera / OCR). */
+              fun ensureLoaded() {
+                  if (!loaded) prepare { }
+              }
+
               fun translate(text: String, src: String, tgt: String): String {
                   check(loaded) { "ইঞ্জিন প্রস্তুত নয়" }
                   val out = StringBuilder()
@@ -431,9 +921,9 @@ jobs:
                       .map { it.trim() }
                       .filter { it.isNotEmpty() }
           }
-          EOF_163520_1
+          EOF_406548_1
           mkdir -p "$(dirname 'android_overlay/kotlin/engine/OcrEngine.kt')"
-          cat > 'android_overlay/kotlin/engine/OcrEngine.kt' <<'EOF_366654_2'
+          cat > 'android_overlay/kotlin/engine/OcrEngine.kt' <<'EOF_752849_2'
           package com.fahad.engine
 
           import android.content.Context
@@ -512,13 +1002,13 @@ jobs:
                   }
               }
           }
-          EOF_366654_2
+          EOF_752849_2
 
       - name: Write C++ files
         run: |
           set -e
           mkdir -p "$(dirname 'android_overlay/cpp/CMakeLists.txt')"
-          cat > 'android_overlay/cpp/CMakeLists.txt' <<'EOF_963077_0'
+          cat > 'android_overlay/cpp/CMakeLists.txt' <<'EOF_421697_0'
           cmake_minimum_required(VERSION 3.18)
           project(translator_jni CXX)
 
@@ -564,9 +1054,9 @@ jobs:
             third_party/CTranslate2/include
             third_party/sentencepiece/src)
           target_link_libraries(translator_jni PRIVATE ctranslate2 sentencepiece-static log)
-          EOF_963077_0
+          EOF_421697_0
           mkdir -p "$(dirname 'android_overlay/cpp/translator_jni.cpp')"
-          cat > 'android_overlay/cpp/translator_jni.cpp' <<'EOF_920234_1'
+          cat > 'android_overlay/cpp/translator_jni.cpp' <<'EOF_590272_1'
           #include <jni.h>
           #include <memory>
           #include <mutex>
@@ -657,13 +1147,13 @@ jobs:
               return env->NewStringUTF((std::string("\x01") + "ERR:" + e.what()).c_str());
             }
           }
-          EOF_920234_1
+          EOF_590272_1
 
       - name: Write build scripts
         run: |
           set -e
           mkdir -p "$(dirname 'scripts/convert_models.py')"
-          cat > 'scripts/convert_models.py' <<'EOF_632566_0'
+          cat > 'scripts/convert_models.py' <<'EOF_221891_0'
           #!/usr/bin/env python3
           """Convert NLLB-200 distilled 600M to CTranslate2 int8 and verify it.
 
@@ -748,9 +1238,9 @@ jobs:
 
           if __name__ == "__main__":
               main()
-          EOF_632566_0
+          EOF_221891_0
           mkdir -p "$(dirname 'scripts/patch_gradle.py')"
-          cat > 'scripts/patch_gradle.py' <<'EOF_438924_1'
+          cat > 'scripts/patch_gradle.py' <<'EOF_893880_1'
           #!/usr/bin/env python3
           """Patch the app-level Gradle file generated by `flutter create`.
 
@@ -847,7 +1337,222 @@ jobs:
                       rf.write_text(rs.replace("mavenCentral()", "mavenCentral()\n" + line, 1))
                       print("jitpack added to", rf)
           print("patched", f)
-          EOF_438924_1
+          EOF_893880_1
+          mkdir -p "$(dirname 'scripts/patch_manifest.py')"
+          cat > 'scripts/patch_manifest.py' <<'EOF_559891_2'
+          #!/usr/bin/env python3
+          """Patch AndroidManifest.xml: short launcher name + camera intent visibility.
+
+          Usage: python scripts/patch_manifest.py android/app/src/main/AndroidManifest.xml "App name"
+          """
+          import re
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          label = sys.argv[2]
+          text = path.read_text(encoding="utf-8")
+
+          # 1. short launcher label (first android:label = the <application> one)
+          text, n = re.subn(r'android:label="[^"]*"', 'android:label="%s"' % label, text, count=1)
+          if n != 1:
+              sys.exit("android:label not found in manifest")
+
+          # 2. Android 11+ package visibility for the camera app
+          camera = '<intent><action android:name="android.media.action.IMAGE_CAPTURE"/></intent>'
+          if "android.media.action.IMAGE_CAPTURE" not in text:
+              if "<queries>" in text:
+                  text = text.replace("<queries>", "<queries>\n        " + camera, 1)
+              else:
+                  text, n = re.subn(r"<application", "<queries>\n        " + camera + "\n    </queries>\n    <application",
+                                    text, count=1)
+                  if n != 1:
+                      sys.exit("<application> not found in manifest")
+
+          path.write_text(text, encoding="utf-8")
+          print("manifest patched:", path)
+          EOF_559891_2
+          mkdir -p "$(dirname 'scripts/make_logo.py')"
+          cat > 'scripts/make_logo.py' <<'EOF_430891_3'
+          #!/usr/bin/env python3
+          """Draw the app logo (translate symbol on a gradient background) and Android launcher icons.
+
+          The symbol is drawn from plain geometry (thick rounded strokes), so no font or image is needed.
+          Needs Pillow. Usage:
+            python scripts/make_logo.py --assets assets --res android/app/src/main/res
+          (--res is optional; without it only assets/logo.png is written.)
+          """
+          import argparse
+          from pathlib import Path
+
+          from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+          # ----------------------------------------------------------------- symbol
+          GRID = 1920      # coordinate grid of the symbol
+          HALF = 80        # half of the stroke width (round caps / joins)
+          SS = 2           # supersampling when drawing the symbol
+
+
+          def bezier(p0, p1, p2, p3, n=120):
+              pts = []
+              for i in range(n + 1):
+                  t = i / float(n)
+                  u = 1.0 - t
+                  x = u ** 3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t ** 3 * p3[0]
+                  y = u ** 3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t ** 3 * p3[1]
+                  pts.append((x, y))
+              return pts
+
+
+          def stroke(draw, pts):
+              s = SS
+              pp = [(x * s, y * s) for x, y in pts]
+              for a, b in zip(pp, pp[1:]):
+                  draw.line([a, b], fill=255, width=int(2 * HALF * s))
+              for x, y in pp:
+                  draw.ellipse([x - HALF * s, y - HALF * s, x + HALF * s, y + HALF * s], fill=255)
+
+
+          def symbol_mask():
+              """The translate symbol (a character on the left, a big 'A' on the right) as an L mask."""
+              m = Image.new("L", (GRID * SS, GRID * SS), 0)
+              d = ImageDraw.Draw(m)
+              # left character: bar, short vertical stroke and two crossing curves
+              stroke(d, [(321, 483), (1127, 483)])
+              stroke(d, [(724, 321), (724, 483)])
+              stroke(d, bezier((880, 483), (830, 950), (640, 1260), (402, 1449)))
+              stroke(d, bezier((483, 885), (540, 1120), (650, 1230), (805, 1289)))
+              # the letter A
+              stroke(d, [(1046, 1586), (1207, 884), (1449, 884), (1609, 1586)])
+              stroke(d, [(1114, 1289), (1541, 1289)])
+              return m.crop(m.getbbox())
+
+
+          _SYMBOL = None
+
+
+          def symbol(max_side):
+              """Symbol mask scaled so that its longer side is max_side pixels."""
+              global _SYMBOL
+              if _SYMBOL is None:
+                  _SYMBOL = symbol_mask()
+              w, h = _SYMBOL.size
+              k = max_side / float(max(w, h))
+              return _SYMBOL.resize((max(1, int(w * k)), max(1, int(h * k))), Image.LANCZOS)
+
+
+          # ------------------------------------------------------------- background
+          STOPS = [(20, 184, 166), (37, 99, 235), (124, 58, 237)]   # teal -> blue -> violet
+
+
+          def gradient(size):
+              small = Image.new("RGB", (256, 256))
+              px = small.load()
+              for y in range(256):
+                  for x in range(256):
+                      t = (x + y) / 510.0
+                      if t < 0.5:
+                          a, b, k = STOPS[0], STOPS[1], t * 2
+                      else:
+                          a, b, k = STOPS[1], STOPS[2], (t - 0.5) * 2
+                      px[x, y] = tuple(int(a[i] + (b[i] - a[i]) * k) for i in range(3))
+              return small.resize((size, size), Image.BICUBIC).convert("RGBA")
+
+
+          def background(size):
+              """Gradient with soft circles, a central glow and a glossy top highlight."""
+              bg = gradient(size)
+              ov = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+              d = ImageDraw.Draw(ov)
+              d.ellipse([size * 0.52, -size * 0.28, size * 1.18, size * 0.38], fill=(255, 255, 255, 42))
+              d.ellipse([-size * 0.30, size * 0.62, size * 0.38, size * 1.28], fill=(255, 255, 255, 34))
+              d.ellipse([size * 0.74, size * 0.70, size * 0.98, size * 0.94], fill=(255, 255, 255, 26))
+              ov = ov.filter(ImageFilter.GaussianBlur(size * 0.006))
+              bg.alpha_composite(ov)
+              glow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+              ImageDraw.Draw(glow).ellipse([size * 0.18, size * 0.18, size * 0.82, size * 0.82], fill=(255, 255, 255, 70))
+              bg.alpha_composite(glow.filter(ImageFilter.GaussianBlur(size * 0.14)))
+              top = int(size * 0.55)
+              grad = Image.linear_gradient("L").resize((size, top)).transpose(Image.FLIP_TOP_BOTTOM)
+              alpha = grad.point(lambda v: int(v * 0.20))
+              gloss = Image.new("RGBA", (size, size), (255, 255, 255, 0))
+              gloss.paste(Image.new("RGBA", (size, top), (255, 255, 255, 255)), (0, 0), alpha)
+              bg.alpha_composite(gloss)
+              return bg
+
+
+          # ------------------------------------------------------------------ icons
+          def symbol_layer(size, fraction):
+              """White symbol with a soft shadow on a transparent size x size canvas."""
+              sym = symbol(int(size * fraction))
+              mask = Image.new("L", (size, size), 0)
+              mask.paste(sym, ((size - sym.size[0]) // 2, (size - sym.size[1]) // 2))
+              shadow_mask = ImageChops.offset(mask, 0, int(size * 0.02)).filter(ImageFilter.GaussianBlur(size * 0.013))
+              shadow = Image.new("RGBA", (size, size), (10, 25, 80, 255))
+              shadow.putalpha(shadow_mask.point(lambda v: int(v * 0.40)))
+              layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+              layer.alpha_composite(shadow)
+              white = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+              white.putalpha(mask)
+              layer.alpha_composite(white)
+              return layer
+
+
+          def full_icon(size):
+              """Rounded-square icon (used for the in-app logo and legacy launcher icons)."""
+              master = 512
+              img = background(master)
+              img.alpha_composite(symbol_layer(master, 0.60))
+              mask = Image.new("L", (master * 2, master * 2), 0)
+              ImageDraw.Draw(mask).rounded_rectangle([0, 0, master * 2 - 1, master * 2 - 1], radius=int(master * 2 * 0.22), fill=255)
+              mask = mask.resize((master, master), Image.LANCZOS)
+              out = Image.new("RGBA", (master, master), (0, 0, 0, 0))
+              out.paste(img, (0, 0), mask)
+              return out.resize((size, size), Image.LANCZOS)
+
+
+          LEGACY = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+          ADAPTIVE = {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}
+
+          ADAPTIVE_XML = """<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@mipmap/translator_icon_bg"/>
+              <foreground android:drawable="@mipmap/translator_icon_fg"/>
+          </adaptive-icon>
+          """
+
+
+          def main():
+              ap = argparse.ArgumentParser()
+              ap.add_argument("--assets", default="assets")
+              ap.add_argument("--res", default=None)
+              args = ap.parse_args()
+
+              assets = Path(args.assets)
+              assets.mkdir(parents=True, exist_ok=True)
+              full_icon(512).save(assets / "logo.png")
+              print("wrote", assets / "logo.png")
+
+              if args.res:
+                  res = Path(args.res)
+                  for dens, px in LEGACY.items():
+                      d = res / f"mipmap-{dens}"
+                      d.mkdir(parents=True, exist_ok=True)
+                      full_icon(px).save(d / "ic_launcher.png")
+                  for dens, px in ADAPTIVE.items():
+                      d = res / f"mipmap-{dens}"
+                      d.mkdir(parents=True, exist_ok=True)
+                      background(px).convert("RGB").save(d / "translator_icon_bg.png")
+                      symbol_layer(px, 0.50).save(d / "translator_icon_fg.png")
+                  v26 = res / "mipmap-anydpi-v26"
+                  v26.mkdir(parents=True, exist_ok=True)
+                  (v26 / "ic_launcher.xml").write_text(ADAPTIVE_XML, encoding="utf-8")
+                  print("wrote launcher icons into", res)
+
+
+          if __name__ == "__main__":
+              main()
+          EOF_430891_3
 
       - name: Install model conversion dependencies
         run: |
@@ -885,6 +1590,14 @@ jobs:
           done
           cp -r models/nllb $APP/assets/models/
           ls -R $APP/assets | head -30
+
+      - name: Generate logo, launcher icons and short app name
+        run: |
+          set -e
+          pip install pillow
+          python scripts/make_logo.py --assets assets --res android/app/src/main/res
+          python scripts/patch_manifest.py android/app/src/main/AndroidManifest.xml "অনুবাদক"
+          ls -la assets
 
       - name: Build APK
         run: |
