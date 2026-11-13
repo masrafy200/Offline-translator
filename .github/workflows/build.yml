@@ -50,11 +50,11 @@ jobs:
         run: |
           set -e
           mkdir -p "$(dirname 'pubspec.yaml')"
-          cat > 'pubspec.yaml' <<'EOF_193291_0'
+          cat > 'pubspec.yaml' <<'EOF_923270_0'
           name: offline_translator
           description: অফলাইন বাংলা-ইংরেজি অনুবাদক
           publish_to: "none"
-          version: 0.2.0+2
+          version: 0.3.0+3
 
           environment:
             sdk: ">=3.3.0 <4.0.0"
@@ -68,15 +68,18 @@ jobs:
             uses-material-design: true
             assets:
               - assets/logo.png
-          EOF_193291_0
+          EOF_923270_0
           mkdir -p "$(dirname 'lib/main.dart')"
-          cat > 'lib/main.dart' <<'EOF_685262_1'
+          cat > 'lib/main.dart' <<'EOF_941090_1'
           import 'dart:async';
           import 'dart:math';
 
           import 'package:flutter/material.dart';
           import 'package:flutter/services.dart';
           import 'package:image_picker/image_picker.dart';
+
+          import 'crop_page.dart';
+          import 'history.dart';
 
           const String kAppName = 'অনুবাদক';
 
@@ -113,6 +116,23 @@ jobs:
             "প্রতিটি অনুবাদ একটা সেতু, দুই ভাষার আর দুই মনের।",
             "আজকের দিনটা নতুন, নতুন করে শুরু করার জন্য এর চেয়ে ভালো সময় আর নেই।",
           ];
+
+          const int kWarnChars = 4000;
+          const int kMaxChars = 60000;
+
+          /// Bengali digits for numbers shown in the UI.
+          String bnNum(int n) {
+            const List<String> d = <String>['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+            return n.toString().split('').map((String c) {
+              final int? v = int.tryParse(c);
+              return v == null ? c : d[v];
+            }).join();
+          }
+
+          String bnDuration(int sec) {
+            if (sec < 60) return '${bnNum(sec < 1 ? 1 : sec)} সেকেন্ড';
+            return '${bnNum((sec / 60).ceil())} মিনিট';
+          }
 
           void main() => runApp(const TranslatorApp());
 
@@ -280,20 +300,40 @@ jobs:
 
             final TextEditingController _input = TextEditingController();
             final ImagePicker _picker = ImagePicker();
+            final Stopwatch _watch = Stopwatch();
+            final List<HistoryItem> _history = <HistoryItem>[];
 
             bool _bnToEn = true;
+            bool _auto = true;
             bool _ready = false;
             double _progress = 0;
             String _error = '';
             String _output = '';
             String? _busyMsg;
+            bool _translating = false;
+            bool _wasCancelled = false;
+            int _done = 0;
+            int _total = 0;
+            HistoryItem? _current;
 
             @override
             void initState() {
               super.initState();
               _channel.setMethodCallHandler((MethodCall call) async {
-                if (call.method == 'progress' && mounted) {
+                if (!mounted) return;
+                if (call.method == 'progress') {
                   setState(() => _progress = (call.arguments as num).toDouble());
+                } else if (call.method == 'tprogress') {
+                  final List<dynamic> a = call.arguments as List<dynamic>;
+                  setState(() {
+                    _done = (a[0] as num).toInt();
+                    _total = (a[1] as num).toInt();
+                    if (_done == 0) {
+                      _watch
+                        ..reset()
+                        ..start();
+                    }
+                  });
                 }
               });
               _prepare();
@@ -310,11 +350,30 @@ jobs:
                 await _channel.invokeMethod('prepare');
                 if (!mounted) return;
                 setState(() => _ready = true);
+                _loadHistory();
                 _recoverLostPhoto();
               } on PlatformException catch (e) {
                 if (mounted) {
                   setState(() => _error = 'ইঞ্জিন চালু করা যায়নি: ${e.message}');
                 }
+              }
+            }
+
+            Future<void> _loadHistory() async {
+              final List<HistoryItem> items = await HistoryStore.load();
+              if (!mounted) return;
+              setState(() {
+                _history
+                  ..clear()
+                  ..addAll(items);
+              });
+            }
+
+            Future<void> _awake(bool on) async {
+              try {
+                await _channel.invokeMethod('keepAwake', <String, dynamic>{'on': on});
+              } catch (_) {
+                // not critical
               }
             }
 
@@ -326,7 +385,7 @@ jobs:
                 if (lost.isEmpty) return;
                 final XFile? file = lost.file;
                 if (file != null) {
-                  await _runOcr(file.path);
+                  await _openCrop(file.path);
                 }
               } catch (_) {
                 // nothing to recover
@@ -346,7 +405,7 @@ jobs:
                   imageQuality: 95,
                 );
                 if (file == null) return;
-                await _runOcr(file.path);
+                await _openCrop(file.path);
               } catch (e) {
                 if (mounted) {
                   setState(() {
@@ -357,15 +416,53 @@ jobs:
               }
             }
 
-            Future<void> _runOcr(String path) async {
+            /// Prepares the photo (upright, smaller), lets the user crop it, then reads the text.
+            Future<void> _openCrop(String path) async {
+              if (!mounted) return;
+              setState(() {
+                _busyMsg = 'ছবি প্রস্তুত হচ্ছে…';
+                _output = '';
+              });
+              try {
+                final List<dynamic>? info = await _channel
+                    .invokeListMethod<dynamic>('prepareImage', <String, dynamic>{'path': path});
+                if (!mounted) return;
+                if (info == null || info.length < 3) {
+                  setState(() => _busyMsg = null);
+                  return;
+                }
+                final String prepared = info[0] as String;
+                final int w = (info[1] as num).toInt();
+                final int h = (info[2] as num).toInt();
+                setState(() => _busyMsg = null);
+                final List<double>? crop = await Navigator.of(context).push<List<double>>(
+                  MaterialPageRoute<List<double>>(
+                    builder: (BuildContext c) =>
+                        CropPage(path: prepared, imgW: w, imgH: h),
+                  ),
+                );
+                if (crop == null || !mounted) return;
+                await _runOcr(prepared, crop);
+              } on PlatformException catch (e) {
+                if (mounted) {
+                  setState(() {
+                    _busyMsg = null;
+                    _output = 'ছবি পড়া যায়নি: ${e.message}';
+                  });
+                }
+              }
+            }
+
+            Future<void> _runOcr(String path, List<double> crop) async {
               if (!mounted) return;
               setState(() {
                 _busyMsg = 'ছবি থেকে লেখা পড়া হচ্ছে…';
                 _output = '';
               });
               try {
-                final String text =
-                    await _channel.invokeMethod<String>('ocr', {'path': path}) ?? '';
+                final String text = await _channel.invokeMethod<String>(
+                        'ocr', <String, dynamic>{'path': path, 'crop': crop}) ??
+                    '';
                 if (!mounted) return;
                 if (text.trim().isEmpty) {
                   setState(() {
@@ -374,14 +471,12 @@ jobs:
                   });
                   return;
                 }
-                // Mostly Bengali letters => bn -> en, otherwise en -> bn.
-                final int bn = RegExp(r'[ঀ-৿]').allMatches(text).length;
-                final int latin = RegExp(r'[A-Za-z]').allMatches(text).length;
                 setState(() {
                   _busyMsg = null;
                   _input.text = text; // editable: fix OCR mistakes before translating
-                  _bnToEn = bn >= latin;
+                  _current = null;
                 });
+                _detect(text);
               } on PlatformException catch (e) {
                 if (mounted) {
                   setState(() {
@@ -392,33 +487,145 @@ jobs:
               }
             }
 
+            /// Mostly Bengali letters => bn -> en, otherwise en -> bn (only in auto mode).
+            void _detect(String text) {
+              if (!_auto) return;
+              final String sample = text.length > 600 ? text.substring(0, 600) : text;
+              final int bn = RegExp(r'[\u0980-\u09FF]').allMatches(sample).length;
+              final int latin = RegExp(r'[A-Za-z]').allMatches(sample).length;
+              if (bn + latin == 0) return;
+              final bool dir = bn >= latin;
+              if (dir != _bnToEn) {
+                setState(() => _bnToEn = dir);
+              }
+            }
+
             Future<void> _translate() async {
               final String text = _input.text.trim();
               if (text.isEmpty || _busyMsg != null) return;
+              if (text.length > kMaxChars) {
+                setState(() {
+                  _output =
+                      'লেখা অনেক বড় (${bnNum(text.length)} অক্ষর)। সর্বোচ্চ ${bnNum(kMaxChars)} অক্ষর একবারে অনুবাদ করা যায়। কয়েক ভাগে ভাগ করে দিন।';
+                });
+                return;
+              }
+              if (text.length > kWarnChars) {
+                final bool? ok = await showDialog<bool>(
+                  context: context,
+                  builder: (BuildContext c) => AlertDialog(
+                    title: const Text('বড় লেখা'),
+                    content: Text(
+                        'লেখাটি ${bnNum(text.length)} অক্ষরের। অনুবাদে কয়েক মিনিট লাগতে পারে। এর মধ্যে স্ক্রিন চালু থাকবে, চাইলে মাঝপথে বাতিলও করা যাবে। চালিয়ে যাবেন?'),
+                    actions: <Widget>[
+                      TextButton(
+                        onPressed: () => Navigator.pop(c, false),
+                        child: const Text('না'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(c, true),
+                        child: const Text('হ্যাঁ, চালান'),
+                      ),
+                    ],
+                  ),
+                );
+                if (ok != true) return;
+              }
+              if (!mounted) return;
               FocusScope.of(context).unfocus();
+              _detect(text);
+              final bool dir = _bnToEn;
               setState(() {
                 _busyMsg = 'অনুবাদ হচ্ছে… (মডেল লোড হতে একটু সময় লাগতে পারে)';
+                _translating = true;
+                _wasCancelled = false;
                 _output = '';
+                _done = 0;
+                _total = 0;
+                _current = null;
               });
+              await _awake(true);
               try {
-                final String? res = await _channel.invokeMethod<String>('translate', {
-                  'text': text,
-                  'src': _bnToEn ? 'bn' : 'en',
-                  'tgt': _bnToEn ? 'en' : 'bn',
-                });
+                final String? res = await _channel.invokeMethod<String>(
+                  'translate',
+                  <String, dynamic>{
+                    'text': text,
+                    'src': dir ? 'bn' : 'en',
+                    'tgt': dir ? 'en' : 'bn',
+                  },
+                );
                 if (!mounted) return;
+                final String out = res ?? '';
+                HistoryItem? item;
+                if (out.isNotEmpty) {
+                  item = HistoryItem(
+                    src: text.length > kMaxStoredChars ? text.substring(0, kMaxStoredChars) : text,
+                    out: out.length > kMaxStoredChars ? out.substring(0, kMaxStoredChars) : out,
+                    bnToEn: dir,
+                    time: DateTime.now().millisecondsSinceEpoch,
+                  );
+                  HistoryStore.add(_history, item);
+                  HistoryStore.save(_history);
+                }
                 setState(() {
                   _busyMsg = null;
-                  _output = res ?? '';
+                  _translating = false;
+                  _output = out;
+                  _current = item;
                 });
               } on PlatformException catch (e) {
                 if (mounted) {
                   setState(() {
                     _busyMsg = null;
+                    _translating = false;
                     _output = 'ত্রুটি: ${e.message}';
                   });
                 }
+              } finally {
+                _watch.stop();
+                await _awake(false);
               }
+            }
+
+            Future<void> _cancel() async {
+              setState(() => _wasCancelled = true);
+              try {
+                await _channel.invokeMethod('cancel');
+              } catch (_) {
+                // ignore
+              }
+            }
+
+            Future<void> _openHistory() async {
+              final HistoryItem? picked = await Navigator.of(context).push<HistoryItem>(
+                MaterialPageRoute<HistoryItem>(
+                  builder: (BuildContext c) => HistoryPage(items: _history),
+                ),
+              );
+              if (picked != null && mounted) {
+                setState(() {
+                  _input.text = picked.src;
+                  _output = picked.out;
+                  _bnToEn = picked.bnToEn;
+                  _current = picked;
+                });
+              }
+            }
+
+            void _useOutputAsInput() {
+              setState(() {
+                _input.text = _output;
+                _output = '';
+                _bnToEn = !_bnToEn;
+                _current = null;
+              });
+            }
+
+            void _toggleFav() {
+              final HistoryItem? it = _current;
+              if (it == null) return;
+              setState(() => it.fav = !it.fav);
+              HistoryStore.save(_history);
             }
 
             Future<void> _paste() async {
@@ -426,6 +633,7 @@ jobs:
               final String? t = data?.text;
               if (t != null && t.isNotEmpty && mounted) {
                 setState(() => _input.text = t);
+                _detect(t);
               }
             }
 
@@ -532,23 +740,43 @@ jobs:
                 fontWeight: FontWeight.w700,
                 color: cs.primary,
               );
-              return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                decoration: BoxDecoration(
-                  color: cs.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(child: Center(child: Text(from, style: style))),
-                    IconButton.filledTonal(
-                      tooltip: 'ভাষা উল্টান',
-                      onPressed: () => setState(() => _bnToEn = !_bnToEn),
-                      icon: const Icon(Icons.swap_horiz),
+              return Column(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(20),
                     ),
-                    Expanded(child: Center(child: Text(to, style: style))),
-                  ],
-                ),
+                    child: Row(
+                      children: [
+                        Expanded(child: Center(child: Text(from, style: style))),
+                        IconButton.filledTonal(
+                          tooltip: 'ভাষা উল্টান',
+                          onPressed: () => setState(() {
+                            _bnToEn = !_bnToEn;
+                            _auto = false;
+                          }),
+                          icon: const Icon(Icons.swap_horiz),
+                        ),
+                        Expanded(child: Center(child: Text(to, style: style))),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilterChip(
+                      avatar: const Icon(Icons.auto_fix_high, size: 18),
+                      label: const Text('ভাষা নিজে থেকে চিনুক'),
+                      selected: _auto,
+                      onSelected: (bool v) {
+                        setState(() => _auto = v);
+                        if (v) _detect(_input.text);
+                      },
+                    ),
+                  ),
+                ],
               );
             }
 
@@ -567,6 +795,7 @@ jobs:
                       controller: _input,
                       minLines: 5,
                       maxLines: 10,
+                      onChanged: _detect,
                       style: const TextStyle(fontSize: 18, height: 1.4),
                       decoration: const InputDecoration(
                         border: InputBorder.none,
@@ -586,6 +815,7 @@ jobs:
                           onPressed: () => setState(() {
                             _input.clear();
                             _output = '';
+                            _current = null;
                           }),
                           icon: const Icon(Icons.close),
                         ),
@@ -621,6 +851,16 @@ jobs:
             }
 
             Widget _busyCard(ColorScheme cs) {
+              final bool hasProgress = _translating && _total > 0;
+              String detail = '';
+              if (hasProgress) {
+                detail = '${bnNum(_done)} / ${bnNum(_total)} বাক্য';
+                if (_done >= 2) {
+                  final int left =
+                      (_watch.elapsedMilliseconds / 1000.0 * (_total - _done) / _done).round();
+                  detail = '$detail · বাকি প্রায় ${bnDuration(left)}';
+                }
+              }
               return Column(
                 children: [
                   Container(
@@ -632,17 +872,34 @@ jobs:
                     ),
                     child: Column(
                       children: [
-                        const SizedBox(
-                          width: 44,
-                          height: 44,
-                          child: CircularProgressIndicator(strokeWidth: 4),
-                        ),
+                        if (hasProgress)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: LinearProgressIndicator(
+                              value: _done / _total,
+                              minHeight: 10,
+                            ),
+                          )
+                        else
+                          const SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: CircularProgressIndicator(strokeWidth: 4),
+                          ),
                         const SizedBox(height: 14),
                         Text(
-                          _busyMsg ?? '',
+                          hasProgress ? detail : (_busyMsg ?? ''),
                           textAlign: TextAlign.center,
                           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                         ),
+                        if (_translating) ...[
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: _wasCancelled ? null : _cancel,
+                            icon: const Icon(Icons.stop_circle_outlined),
+                            label: Text(_wasCancelled ? 'থামানো হচ্ছে…' : 'বাতিল (এ পর্যন্ত যা হয়েছে থাকবে)'),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -653,6 +910,7 @@ jobs:
             }
 
             Widget _resultCard(ColorScheme cs) {
+              final bool fav = _current?.fav ?? false;
               return Container(
                 width: double.infinity,
                 padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
@@ -668,13 +926,25 @@ jobs:
                         Icon(Icons.translate, size: 18, color: cs.onPrimaryContainer),
                         const SizedBox(width: 6),
                         Text(
-                          'অনুবাদ',
+                          _wasCancelled ? 'অনুবাদ (আংশিক)' : 'অনুবাদ',
                           style: TextStyle(
                             fontWeight: FontWeight.w700,
                             color: cs.onPrimaryContainer,
                           ),
                         ),
                         const Spacer(),
+                        if (_current != null)
+                          IconButton(
+                            tooltip: 'প্রিয়',
+                            onPressed: _toggleFav,
+                            icon: Icon(fav ? Icons.star : Icons.star_border,
+                                size: 22, color: fav ? Colors.amber : cs.onPrimaryContainer),
+                          ),
+                        IconButton(
+                          tooltip: 'ইনপুটে নিন (উল্টো অনুবাদের জন্য)',
+                          onPressed: _useOutputAsInput,
+                          icon: Icon(Icons.move_up, size: 20, color: cs.onPrimaryContainer),
+                        ),
                         IconButton(
                           tooltip: 'কপি',
                           onPressed: _copy,
@@ -717,13 +987,20 @@ jobs:
                       ),
                     ],
                   ),
+                  actions: [
+                    IconButton(
+                      tooltip: 'ইতিহাস ও প্রিয়',
+                      onPressed: _busyMsg != null ? null : _openHistory,
+                      icon: const Icon(Icons.history),
+                    ),
+                  ],
                 ),
                 body: SafeArea(
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                     children: [
                       _languageBar(cs),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 10),
                       _inputCard(cs),
                       const SizedBox(height: 12),
                       _scanButtons(),
@@ -755,13 +1032,414 @@ jobs:
               );
             }
           }
-          EOF_685262_1
+          EOF_941090_1
+          mkdir -p "$(dirname 'lib/crop_page.dart')"
+          cat > 'lib/crop_page.dart' <<'EOF_645825_2'
+          import 'dart:io';
+
+          import 'package:flutter/material.dart';
+
+          /// Lets the user choose which part of the photo should be read (OCR).
+          /// Pops with [left, top, right, bottom] as fractions (0..1), or null when cancelled.
+          class CropPage extends StatefulWidget {
+            const CropPage({
+              super.key,
+              required this.path,
+              required this.imgW,
+              required this.imgH,
+            });
+
+            final String path;
+            final int imgW;
+            final int imgH;
+
+            @override
+            State<CropPage> createState() => _CropPageState();
+          }
+
+          class _CropPageState extends State<CropPage> {
+            static const double _minSize = 0.08;
+            static const double _pad = 24;
+
+            double _l = 0.04;
+            double _t = 0.04;
+            double _r = 0.96;
+            double _b = 0.96;
+
+            double _clamp(double v, double lo, double hi) {
+              if (v < lo) return lo;
+              if (v > hi) return hi;
+              return v;
+            }
+
+            void _moveAll(double dx, double dy) {
+              final double w = _r - _l;
+              final double h = _b - _t;
+              final double nl = _clamp(_l + dx, 0.0, 1.0 - w);
+              final double nt = _clamp(_t + dy, 0.0, 1.0 - h);
+              setState(() {
+                _l = nl;
+                _t = nt;
+                _r = nl + w;
+                _b = nt + h;
+              });
+            }
+
+            void _dragCorner(bool left, bool top, double dx, double dy) {
+              setState(() {
+                if (left) {
+                  _l = _clamp(_l + dx, 0.0, _r - _minSize);
+                } else {
+                  _r = _clamp(_r + dx, _l + _minSize, 1.0);
+                }
+                if (top) {
+                  _t = _clamp(_t + dy, 0.0, _b - _minSize);
+                } else {
+                  _b = _clamp(_b + dy, _t + _minSize, 1.0);
+                }
+              });
+            }
+
+            Widget _handle(double aw, double ah, bool left, bool top) {
+              final double x = (left ? _l : _r) * aw;
+              final double y = (top ? _t : _b) * ah;
+              return Positioned(
+                left: _pad + x - 24,
+                top: _pad + y - 24,
+                width: 48,
+                height: 48,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onPanUpdate: (DragUpdateDetails d) =>
+                      _dragCorner(left, top, d.delta.dx / aw, d.delta.dy / ah),
+                  child: Center(
+                    child: Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: const Color(0xFF2563EB), width: 3),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            Widget _cropArea(double aw, double ah) {
+              return SizedBox(
+                width: aw + 2 * _pad,
+                height: ah + 2 * _pad,
+                child: Stack(
+                  children: [
+                    Positioned(
+                      left: _pad,
+                      top: _pad,
+                      width: aw,
+                      height: ah,
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: Image.file(File(widget.path), fit: BoxFit.fill),
+                          ),
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: CustomPaint(painter: _DimPainter(_l, _t, _r, _b)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Positioned(
+                      left: _pad + _l * aw,
+                      top: _pad + _t * ah,
+                      width: (_r - _l) * aw,
+                      height: (_b - _t) * ah,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onPanUpdate: (DragUpdateDetails d) =>
+                            _moveAll(d.delta.dx / aw, d.delta.dy / ah),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            border: Border.all(color: Colors.white, width: 2),
+                          ),
+                        ),
+                      ),
+                    ),
+                    _handle(aw, ah, true, true),
+                    _handle(aw, ah, false, true),
+                    _handle(aw, ah, true, false),
+                    _handle(aw, ah, false, false),
+                  ],
+                ),
+              );
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              return Scaffold(
+                appBar: AppBar(
+                  title: const Text('লেখার অংশ বেছে নিন'),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context, <double>[0.0, 0.0, 1.0, 1.0]),
+                      child: const Text('পুরো ছবি'),
+                    ),
+                  ],
+                ),
+                body: SafeArea(
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (BuildContext context, BoxConstraints c) {
+                            final double ar = widget.imgW / widget.imgH;
+                            double aw = c.maxWidth - 2 * _pad;
+                            double ah = aw / ar;
+                            if (ah > c.maxHeight - 2 * _pad) {
+                              ah = c.maxHeight - 2 * _pad;
+                              aw = ah * ar;
+                            }
+                            return Center(child: _cropArea(aw, ah));
+                          },
+                        ),
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+                        child: Text(
+                          'কোণা টেনে শুধু যে অংশের লেখা দরকার সেটুকু রাখুন। ফ্রেমের ভেতরে টেনে সরানো যায়।',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 13),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(52),
+                          ),
+                          onPressed: () =>
+                              Navigator.pop(context, <double>[_l, _t, _r, _b]),
+                          icon: const Icon(Icons.document_scanner),
+                          label: const Text(
+                            'এই অংশ থেকে লেখা পড়ুন',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+          }
+
+          /// Darkens everything outside the crop frame.
+          class _DimPainter extends CustomPainter {
+            _DimPainter(this.l, this.t, this.r, this.b);
+
+            final double l;
+            final double t;
+            final double r;
+            final double b;
+
+            @override
+            void paint(Canvas canvas, Size size) {
+              final Paint p = Paint()..color = const Color(0x99000000);
+              final Rect all = Offset.zero & size;
+              final Rect hole = Rect.fromLTRB(
+                  l * size.width, t * size.height, r * size.width, b * size.height);
+              final Path path = Path()
+                ..fillType = PathFillType.evenOdd
+                ..addRect(all)
+                ..addRect(hole);
+              canvas.drawPath(path, p);
+            }
+
+            @override
+            bool shouldRepaint(_DimPainter old) =>
+                old.l != l || old.t != t || old.r != r || old.b != b;
+          }
+          EOF_645825_2
+          mkdir -p "$(dirname 'lib/history.dart')"
+          cat > 'lib/history.dart' <<'EOF_796533_3'
+          import 'dart:convert';
+
+          import 'package:flutter/material.dart';
+          import 'package:flutter/services.dart';
+
+          const int kMaxHistory = 200;
+          const int kMaxStoredChars = 20000;
+
+          /// One saved translation.
+          class HistoryItem {
+            HistoryItem({
+              required this.src,
+              required this.out,
+              required this.bnToEn,
+              required this.time,
+              this.fav = false,
+            });
+
+            final String src;
+            final String out;
+            final bool bnToEn;
+            final int time;
+            bool fav;
+
+            Map<String, dynamic> toJson() => <String, dynamic>{
+                  's': src,
+                  'o': out,
+                  'd': bnToEn,
+                  't': time,
+                  'f': fav,
+                };
+
+            static HistoryItem fromJson(Map<String, dynamic> m) => HistoryItem(
+                  src: (m['s'] ?? '').toString(),
+                  out: (m['o'] ?? '').toString(),
+                  bnToEn: m['d'] == true,
+                  time: (m['t'] is int) ? m['t'] as int : 0,
+                  fav: m['f'] == true,
+                );
+          }
+
+          /// Saves the history as a JSON file in the app's private storage (through the native side).
+          class HistoryStore {
+            static const MethodChannel _ch = MethodChannel('offline_translator/engine');
+
+            static Future<List<HistoryItem>> load() async {
+              try {
+                final String raw =
+                    await _ch.invokeMethod<String>('historyRead') ?? '[]';
+                final List<dynamic> list = jsonDecode(raw) as List<dynamic>;
+                return list
+                    .map((dynamic e) =>
+                        HistoryItem.fromJson(Map<String, dynamic>.from(e as Map)))
+                    .toList();
+              } catch (_) {
+                return <HistoryItem>[];
+              }
+            }
+
+            static Future<void> save(List<HistoryItem> items) async {
+              try {
+                final String json = jsonEncode(
+                    items.map((HistoryItem e) => e.toJson()).toList());
+                await _ch.invokeMethod<bool>('historyWrite', <String, dynamic>{'json': json});
+              } catch (_) {
+                // history is a convenience; ignore write problems
+              }
+            }
+
+            /// Adds an item at the top and trims the list (old non-favourites go first).
+            static void add(List<HistoryItem> items, HistoryItem item) {
+              items.insert(0, item);
+              while (items.length > kMaxHistory) {
+                int idx = -1;
+                for (int i = items.length - 1; i >= 0; i--) {
+                  if (!items[i].fav) {
+                    idx = i;
+                    break;
+                  }
+                }
+                if (idx < 0) break;
+                items.removeAt(idx);
+              }
+            }
+          }
+
+          /// History + favourites. Pops with the chosen [HistoryItem] when one is tapped.
+          class HistoryPage extends StatefulWidget {
+            const HistoryPage({super.key, required this.items});
+
+            final List<HistoryItem> items;
+
+            @override
+            State<HistoryPage> createState() => _HistoryPageState();
+          }
+
+          class _HistoryPageState extends State<HistoryPage> {
+            Widget _list(bool onlyFav) {
+              final List<HistoryItem> shown = widget.items
+                  .where((HistoryItem e) => !onlyFav || e.fav)
+                  .toList();
+              if (shown.isEmpty) {
+                return Center(
+                  child: Text(onlyFav ? 'কোনো প্রিয় অনুবাদ নেই' : 'এখনো কিছু অনুবাদ করা হয়নি'),
+                );
+              }
+              return ListView.builder(
+                itemCount: shown.length,
+                itemBuilder: (BuildContext context, int i) {
+                  final HistoryItem it = shown[i];
+                  return Dismissible(
+                    key: ObjectKey(it),
+                    direction: DismissDirection.endToStart,
+                    background: Container(
+                      color: Colors.red,
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.only(right: 20),
+                      child: const Icon(Icons.delete, color: Colors.white),
+                    ),
+                    onDismissed: (DismissDirection d) {
+                      widget.items.remove(it);
+                      HistoryStore.save(widget.items);
+                      setState(() {});
+                    },
+                    child: ListTile(
+                      onTap: () => Navigator.pop(context, it),
+                      title: Text(it.src, maxLines: 2, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(
+                        it.out,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: IconButton(
+                        tooltip: 'প্রিয়',
+                        icon: Icon(it.fav ? Icons.star : Icons.star_border,
+                            color: it.fav ? Colors.amber : null),
+                        onPressed: () {
+                          it.fav = !it.fav;
+                          HistoryStore.save(widget.items);
+                          setState(() {});
+                        },
+                      ),
+                    ),
+                  );
+                },
+              );
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              return DefaultTabController(
+                length: 2,
+                child: Scaffold(
+                  appBar: AppBar(
+                    title: const Text('ইতিহাস'),
+                    bottom: const TabBar(
+                      tabs: <Widget>[
+                        Tab(text: 'সব'),
+                        Tab(text: 'প্রিয়'),
+                      ],
+                    ),
+                  ),
+                  body: TabBarView(
+                    children: <Widget>[_list(false), _list(true)],
+                  ),
+                ),
+              );
+            }
+          }
+          EOF_796533_3
 
       - name: Write Kotlin files
         run: |
           set -e
           mkdir -p "$(dirname 'android_overlay/kotlin/MainActivity.kt')"
-          cat > 'android_overlay/kotlin/MainActivity.kt' <<'EOF_909537_0'
+          cat > 'android_overlay/kotlin/MainActivity.kt' <<'EOF_497102_0'
           package com.fahad.offline_translator
 
           import com.fahad.engine.NativeEngine
@@ -772,6 +1450,8 @@ jobs:
           import io.flutter.plugin.common.MethodChannel
           import android.os.Handler
           import android.os.Looper
+          import android.view.WindowManager
+          import java.io.File
           import java.util.concurrent.Executors
 
           class MainActivity : FlutterActivity() {
@@ -812,19 +1492,55 @@ jobs:
                               val r = engine.translate(
                                   call.argument<String>("text")!!,
                                   call.argument<String>("src")!!,
-                                  call.argument<String>("tgt")!!)
+                                  call.argument<String>("tgt")!!) { d, t ->
+                                  ui.post { channel.invokeMethod("tprogress", listOf(d, t)) }
+                              }
                               ui.post { result.success(r) }
                           } catch (e: Throwable) {
                               ui.post { result.error("TRANSLATE", e.message ?: e.toString(), null) }
                           }
                       }
+                      "cancel" -> { engine.cancel(); result.success(true) }
+                      "keepAwake" -> {
+                          if (call.argument<Boolean>("on") == true)
+                              window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                          else
+                              window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                          result.success(true)
+                      }
+                      "prepareImage" -> worker.execute {
+                          try {
+                              engine.release()
+                              val r = OcrEngine(applicationContext).prepareImage(call.argument<String>("path")!!)
+                              ui.post { result.success(r) }
+                          } catch (e: Throwable) {
+                              ui.post { result.error("IMAGE", e.message ?: e.toString(), null) }
+                          }
+                      }
                       "ocr" -> worker.execute {
                           try {
                               engine.release() // free RAM for OCR; the model reloads on the next translate
-                              val r = OcrEngine(applicationContext).recognize(call.argument<String>("path")!!)
+                              val c = call.argument<List<Double>>("crop")?.toDoubleArray()
+                              val r = OcrEngine(applicationContext).recognize(call.argument<String>("path")!!, c)
                               ui.post { result.success(r) }
                           } catch (e: Throwable) {
                               ui.post { result.error("OCR", e.message ?: e.toString(), null) }
+                          }
+                      }
+                      "historyRead" -> worker.execute {
+                          val f = File(filesDir, "history.json")
+                          val t = try { if (f.exists()) f.readText() else "[]" } catch (e: Throwable) { "[]" }
+                          ui.post { result.success(t) }
+                      }
+                      "historyWrite" -> worker.execute {
+                          try {
+                              val f = File(filesDir, "history.json")
+                              val tmp = File(filesDir, "history.json.tmp")
+                              tmp.writeText(call.argument<String>("json") ?: "[]")
+                              tmp.renameTo(f)
+                              ui.post { result.success(true) }
+                          } catch (e: Throwable) {
+                              ui.post { result.error("HISTORY", e.message ?: e.toString(), null) }
                           }
                       }
                       else -> result.notImplemented()
@@ -836,9 +1552,9 @@ jobs:
                   super.onDestroy()
               }
           }
-          EOF_909537_0
+          EOF_497102_0
           mkdir -p "$(dirname 'android_overlay/kotlin/engine/NativeEngine.kt')"
-          cat > 'android_overlay/kotlin/engine/NativeEngine.kt' <<'EOF_406548_1'
+          cat > 'android_overlay/kotlin/engine/NativeEngine.kt' <<'EOF_409716_1'
           package com.fahad.engine
 
           import android.content.Context
@@ -901,29 +1617,75 @@ jobs:
                   if (!loaded) prepare { }
               }
 
-              fun translate(text: String, src: String, tgt: String): String {
+              @Volatile private var cancelled = false
+
+              /** Stops a running translate() after the current sentence; the partial result is returned. */
+              fun cancel() { cancelled = true }
+
+              /**
+               * Translates paragraph by paragraph, sentence by sentence (long sentences are cut at word
+               * boundaries). Memory stays flat however long the text is. A failing sentence is kept
+               * untranslated instead of aborting everything.
+               */
+              fun translate(text: String, src: String, tgt: String,
+                            onProgress: (Int, Int) -> Unit = { _, _ -> }): String {
                   check(loaded) { "ইঞ্জিন প্রস্তুত নয়" }
+                  cancelled = false
+                  val paragraphs = text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+                      .map { splitUnits(it) }
+                  val total = paragraphs.sumOf { it.size }
+                  var done = 0
+                  var firstError: String? = null
                   val out = StringBuilder()
-                  for (s in splitSentences(text)) {
-                      val r = nativeTranslate(s, src, tgt)
-                      if (r.startsWith("\u0001ERR:")) error(r.removePrefix("\u0001ERR:"))
-                      if (out.isNotEmpty()) out.append(' ')
-                      out.append(r)
+                  onProgress(0, total)
+                  for (units in paragraphs) {
+                      if (cancelled) break
+                      val line = StringBuilder()
+                      for (u in units) {
+                          if (cancelled) break
+                          val r = try {
+                              val x = nativeTranslate(u, src, tgt)
+                              if (x.startsWith("\u0001ERR:")) { if (firstError == null) firstError = x.removePrefix("\u0001ERR:"); u } else x
+                          } catch (e: Throwable) {
+                              if (firstError == null) firstError = e.message ?: e.toString()
+                              u
+                          }
+                          if (line.isNotEmpty()) line.append(' ')
+                          line.append(r)
+                          done++
+                          onProgress(done, total)
+                      }
+                      if (line.isNotEmpty()) {
+                          if (out.isNotEmpty()) out.append('\n')
+                          out.append(line)
+                      }
                   }
+                  if (out.isEmpty() && firstError != null) error(firstError!!)
                   return out.toString()
               }
 
               fun release() { if (loaded) { nativeUnload(); loaded = false } }
 
-              /** Sentence-by-sentence translation is more accurate than long blocks. */
-              private fun splitSentences(t: String): List<String> =
-                  t.split(Regex("(?<=[.!?।\\n])\\s+"))
-                      .map { it.trim() }
-                      .filter { it.isNotEmpty() }
+              private val maxChars = 240
+
+              private fun splitUnits(paragraph: String): List<String> {
+                  val res = ArrayList<String>()
+                  for (sent in paragraph.split(Regex("(?<=[.!?।])\\s+"))) {
+                      var t = sent.trim()
+                      while (t.length > maxChars) {
+                          var cut = t.lastIndexOf(' ', maxChars)
+                          if (cut < maxChars / 2) cut = maxChars
+                          res.add(t.substring(0, cut).trim())
+                          t = t.substring(cut).trim()
+                      }
+                      if (t.isNotEmpty()) res.add(t)
+                  }
+                  return res
+              }
           }
-          EOF_406548_1
+          EOF_409716_1
           mkdir -p "$(dirname 'android_overlay/kotlin/engine/OcrEngine.kt')"
-          cat > 'android_overlay/kotlin/engine/OcrEngine.kt' <<'EOF_752849_2'
+          cat > 'android_overlay/kotlin/engine/OcrEngine.kt' <<'EOF_797090_2'
           package com.fahad.engine
 
           import android.content.Context
@@ -939,7 +1701,7 @@ jobs:
               companion object {
                   private const val ASSET_DIR = "tessdata"
                   private val LANGS = listOf("ben", "eng")
-                  private const val MAX_EDGE = 3000
+                  private const val MAX_EDGE = 2400
               }
 
               private val dataRoot get() = File(ctx.filesDir, "tess")      // contains tessdata/
@@ -986,29 +1748,114 @@ jobs:
                   return bmp
               }
 
-              fun recognize(path: String): String {
-                  ensureData()
+              /**
+               * Decodes the picture, rotates it upright (EXIF), shrinks it and saves a clean JPEG in the
+               * cache. Returns [path, width, height] so the crop screen can show exactly what OCR will read.
+               */
+              fun prepareImage(path: String): List<Any> {
+                  val dir = ctx.cacheDir
+                  dir.listFiles()?.forEach { if (it.name.startsWith("scan_")) it.delete() }
                   val bmp = loadBitmap(path)
+                  try {
+                      val out = File(dir, "scan_" + System.currentTimeMillis() + ".jpg")
+                      out.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                      return listOf(out.absolutePath, bmp.width, bmp.height)
+                  } finally {
+                      bmp.recycle()
+                  }
+              }
+
+              /** crop = [left, top, right, bottom] as fractions 0..1 of the prepared image, or null. */
+              fun recognize(path: String, crop: DoubleArray? = null, enhance: Boolean = true): String {
+                  ensureData()
+                  var bmp = loadBitmap(path)
+                  if (crop != null && crop.size == 4) {
+                      val l = (crop[0].coerceIn(0.0, 1.0) * bmp.width).toInt()
+                      val t = (crop[1].coerceIn(0.0, 1.0) * bmp.height).toInt()
+                      val r = (crop[2].coerceIn(0.0, 1.0) * bmp.width).toInt()
+                      val b = (crop[3].coerceIn(0.0, 1.0) * bmp.height).toInt()
+                      if (r - l > 20 && b - t > 20) {
+                          val c = Bitmap.createBitmap(bmp, l, t, r - l, b - t)
+                          if (c !== bmp) bmp.recycle()
+                          bmp = c
+                      }
+                  }
+                  if (enhance) {
+                      val e = enhanceBitmap(bmp)
+                      if (e !== bmp) bmp.recycle()
+                      bmp = e
+                  }
                   val api = TessBaseAPI()
                   try {
                       if (!api.init(dataRoot.absolutePath, LANGS.joinToString("+"))) {
                           error("OCR ইঞ্জিন চালু করা যায়নি")
                       }
                       api.setImage(bmp)
-                      return (api.getUTF8Text() ?: "").trim()
+                      return cleanOcr(api.getUTF8Text() ?: "")
                   } finally {
                       api.recycle()
                       bmp.recycle()
                   }
               }
+
+              /** Grayscale + removes uneven lighting / shadows (divides by a blurred background). */
+              private fun enhanceBitmap(src: Bitmap): Bitmap {
+                  val w = src.width
+                  val h = src.height
+                  val px = IntArray(w * h)
+                  src.getPixels(px, 0, w, 0, 0, w, h)
+                  val gray = IntArray(w * h)
+                  for (i in px.indices) {
+                      val c = px[i]
+                      gray[i] = (((c shr 16) and 0xFF) * 30 + ((c shr 8) and 0xFF) * 59 + (c and 0xFF) * 11) / 100
+                  }
+                  val sw = maxOf(1, w / 16)
+                  val sh = maxOf(1, h / 16)
+                  val small = Bitmap.createScaledBitmap(src, sw, sh, true)
+                  val bg = Bitmap.createScaledBitmap(small, w, h, true)
+                  if (small !== src) small.recycle()
+                  val bp = IntArray(w * h)
+                  bg.getPixels(bp, 0, w, 0, 0, w, h)
+                  bg.recycle()
+                  for (i in px.indices) {
+                      val c = bp[i]
+                      val b = maxOf(40, (((c shr 16) and 0xFF) * 30 + ((c shr 8) and 0xFF) * 59 + (c and 0xFF) * 11) / 100)
+                      val v = minOf(255, gray[i] * 255 / b)
+                      px[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+                  }
+                  val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                  out.setPixels(px, 0, w, 0, 0, w, h)
+                  return out
+              }
+
+              /** Joins hard-wrapped lines into paragraphs (blank line = new paragraph). */
+              private fun cleanOcr(raw: String): String {
+                  val paras = raw.replace("\r", "").split(Regex("\\n\\s*\\n"))
+                  val out = ArrayList<String>()
+                  for (p in paras) {
+                      val sb = StringBuilder()
+                      for (line in p.split('\n')) {
+                          val t = line.trim()
+                          if (t.isEmpty()) continue
+                          if (sb.isNotEmpty()) {
+                              if (sb.endsWith("-") && t[0].isLowerCase()) sb.setLength(sb.length - 1)
+                              else sb.append(' ')
+                          }
+                          sb.append(t)
+                      }
+                      val clean = sb.toString().replace(Regex("[ \\t]{2,}"), " ").trim()
+                      if (clean.isNotEmpty()) out.add(clean)
+                  }
+                  return out.joinToString("\n")
+              }
           }
-          EOF_752849_2
+          EOF_797090_2
 
       - name: Write C++ files
         run: |
           set -e
           mkdir -p "$(dirname 'android_overlay/cpp/CMakeLists.txt')"
-          cat > 'android_overlay/cpp/CMakeLists.txt' <<'EOF_421697_0'
+          cat > 'android_overlay/cpp/CMakeLists.txt' <<'EOF_731382_0'
           cmake_minimum_required(VERSION 3.18)
           project(translator_jni CXX)
 
@@ -1054,9 +1901,9 @@ jobs:
             third_party/CTranslate2/include
             third_party/sentencepiece/src)
           target_link_libraries(translator_jni PRIVATE ctranslate2 sentencepiece-static log)
-          EOF_421697_0
+          EOF_731382_0
           mkdir -p "$(dirname 'android_overlay/cpp/translator_jni.cpp')"
-          cat > 'android_overlay/cpp/translator_jni.cpp' <<'EOF_590272_1'
+          cat > 'android_overlay/cpp/translator_jni.cpp' <<'EOF_760539_1'
           #include <jni.h>
           #include <memory>
           #include <mutex>
@@ -1147,13 +1994,13 @@ jobs:
               return env->NewStringUTF((std::string("\x01") + "ERR:" + e.what()).c_str());
             }
           }
-          EOF_590272_1
+          EOF_760539_1
 
       - name: Write build scripts
         run: |
           set -e
           mkdir -p "$(dirname 'scripts/convert_models.py')"
-          cat > 'scripts/convert_models.py' <<'EOF_221891_0'
+          cat > 'scripts/convert_models.py' <<'EOF_495169_0'
           #!/usr/bin/env python3
           """Convert NLLB-200 distilled 600M to CTranslate2 int8 and verify it.
 
@@ -1238,9 +2085,9 @@ jobs:
 
           if __name__ == "__main__":
               main()
-          EOF_221891_0
+          EOF_495169_0
           mkdir -p "$(dirname 'scripts/patch_gradle.py')"
-          cat > 'scripts/patch_gradle.py' <<'EOF_893880_1'
+          cat > 'scripts/patch_gradle.py' <<'EOF_412237_1'
           #!/usr/bin/env python3
           """Patch the app-level Gradle file generated by `flutter create`.
 
@@ -1337,9 +2184,9 @@ jobs:
                       rf.write_text(rs.replace("mavenCentral()", "mavenCentral()\n" + line, 1))
                       print("jitpack added to", rf)
           print("patched", f)
-          EOF_893880_1
+          EOF_412237_1
           mkdir -p "$(dirname 'scripts/patch_manifest.py')"
-          cat > 'scripts/patch_manifest.py' <<'EOF_559891_2'
+          cat > 'scripts/patch_manifest.py' <<'EOF_739825_2'
           #!/usr/bin/env python3
           """Patch AndroidManifest.xml: short launcher name + camera intent visibility.
 
@@ -1371,9 +2218,9 @@ jobs:
 
           path.write_text(text, encoding="utf-8")
           print("manifest patched:", path)
-          EOF_559891_2
+          EOF_739825_2
           mkdir -p "$(dirname 'scripts/make_logo.py')"
-          cat > 'scripts/make_logo.py' <<'EOF_430891_3'
+          cat > 'scripts/make_logo.py' <<'EOF_726279_3'
           #!/usr/bin/env python3
           """Draw the app logo (translate symbol on a gradient background) and Android launcher icons.
 
@@ -1552,7 +2399,7 @@ jobs:
 
           if __name__ == "__main__":
               main()
-          EOF_430891_3
+          EOF_726279_3
 
       - name: Install model conversion dependencies
         run: |
