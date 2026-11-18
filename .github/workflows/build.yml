@@ -50,11 +50,11 @@ jobs:
         run: |
           set -e
           mkdir -p "$(dirname 'pubspec.yaml')"
-          cat > 'pubspec.yaml' <<'EOF_923270_0'
+          cat > 'pubspec.yaml' <<'EOF_574671_0'
           name: offline_translator
           description: অফলাইন বাংলা-ইংরেজি অনুবাদক
           publish_to: "none"
-          version: 0.3.0+3
+          version: 0.3.2+5
 
           environment:
             sdk: ">=3.3.0 <4.0.0"
@@ -68,9 +68,9 @@ jobs:
             uses-material-design: true
             assets:
               - assets/logo.png
-          EOF_923270_0
+          EOF_574671_0
           mkdir -p "$(dirname 'lib/main.dart')"
-          cat > 'lib/main.dart' <<'EOF_941090_1'
+          cat > 'lib/main.dart' <<'EOF_320918_1'
           import 'dart:async';
           import 'dart:math';
 
@@ -287,6 +287,134 @@ jobs:
             }
           }
 
+          /// Thick pill slider for the translation direction. The thumb over "বাংলা" means
+          /// Bengali -> English, over "English" means English -> Bengali.
+          class LangSlider extends StatefulWidget {
+            const LangSlider({super.key, required this.bnToEn, required this.onChanged});
+
+            final bool bnToEn;
+            final ValueChanged<bool> onChanged;
+
+            @override
+            State<LangSlider> createState() => _LangSliderState();
+          }
+
+          class _LangSliderState extends State<LangSlider> {
+            static const double _height = 60;
+            static const double _pad = 5;
+
+            double? _dragLeft;
+
+            double _clamp(double v, double lo, double hi) {
+              if (v < lo) return lo;
+              if (v > hi) return hi;
+              return v;
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              final ColorScheme cs = Theme.of(context).colorScheme;
+              return LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints c) {
+                  final double w = c.maxWidth;
+                  final double thumbW = (w - 2 * _pad) * 0.5;
+                  final double travel = w - 2 * _pad - thumbW;
+                  final double left = _pad + (_dragLeft ?? (widget.bnToEn ? 0.0 : travel));
+                  final TextStyle labelStyle = TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: cs.onSurfaceVariant,
+                  );
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (TapUpDetails d) {
+                      final bool toLeft = d.localPosition.dx < w / 2;
+                      if (toLeft != widget.bnToEn) {
+                        HapticFeedback.selectionClick();
+                        widget.onChanged(toLeft);
+                      }
+                    },
+                    onHorizontalDragStart: (DragStartDetails d) {
+                      setState(() {
+                        _dragLeft = _clamp(d.localPosition.dx - _pad - thumbW / 2, 0.0, travel);
+                      });
+                    },
+                    onHorizontalDragUpdate: (DragUpdateDetails d) {
+                      setState(() {
+                        _dragLeft = _clamp(d.localPosition.dx - _pad - thumbW / 2, 0.0, travel);
+                      });
+                    },
+                    onHorizontalDragEnd: (DragEndDetails d) {
+                      final bool toLeft = (_dragLeft ?? 0.0) < travel / 2;
+                      setState(() => _dragLeft = null);
+                      if (toLeft != widget.bnToEn) {
+                        HapticFeedback.selectionClick();
+                        widget.onChanged(toLeft);
+                      }
+                    },
+                    child: Container(
+                      height: _height,
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(_height / 2),
+                      ),
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Center(child: Text('বাংলা', style: labelStyle)),
+                                ),
+                                Expanded(
+                                  child: Center(child: Text('English', style: labelStyle)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          AnimatedPositioned(
+                            duration: _dragLeft == null
+                                ? const Duration(milliseconds: 220)
+                                : Duration.zero,
+                            curve: Curves.easeOutCubic,
+                            left: left,
+                            top: _pad,
+                            width: thumbW,
+                            height: _height - 2 * _pad,
+                            child: Container(
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular((_height - 2 * _pad) / 2),
+                                gradient: const LinearGradient(
+                                  colors: [Color(0xFF14B8A6), Color(0xFF2563EB)],
+                                ),
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Color(0x44000000),
+                                    blurRadius: 6,
+                                    offset: Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: Text(
+                                widget.bnToEn ? 'বাংলা' : 'English',
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              );
+            }
+          }
+
           class TranslateScreen extends StatefulWidget {
             const TranslateScreen({super.key});
 
@@ -304,7 +432,6 @@ jobs:
             final List<HistoryItem> _history = <HistoryItem>[];
 
             bool _bnToEn = true;
-            bool _auto = true;
             bool _ready = false;
             double _progress = 0;
             String _error = '';
@@ -489,7 +616,6 @@ jobs:
 
             /// Mostly Bengali letters => bn -> en, otherwise en -> bn (only in auto mode).
             void _detect(String text) {
-              if (!_auto) return;
               final String sample = text.length > 600 ? text.substring(0, 600) : text;
               final int bn = RegExp(r'[\u0980-\u09FF]').allMatches(sample).length;
               final int latin = RegExp(r'[A-Za-z]').allMatches(sample).length;
@@ -533,7 +659,6 @@ jobs:
               }
               if (!mounted) return;
               FocusScope.of(context).unfocus();
-              _detect(text);
               final bool dir = _bnToEn;
               setState(() {
                 _busyMsg = 'অনুবাদ হচ্ছে… (মডেল লোড হতে একটু সময় লাগতে পারে)';
@@ -733,48 +858,16 @@ jobs:
             }
 
             Widget _languageBar(ColorScheme cs) {
-              final String from = _bnToEn ? 'বাংলা' : 'English';
-              final String to = _bnToEn ? 'English' : 'বাংলা';
-              final TextStyle style = TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-                color: cs.primary,
-              );
               return Column(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: cs.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(child: Center(child: Text(from, style: style))),
-                        IconButton.filledTonal(
-                          tooltip: 'ভাষা উল্টান',
-                          onPressed: () => setState(() {
-                            _bnToEn = !_bnToEn;
-                            _auto = false;
-                          }),
-                          icon: const Icon(Icons.swap_horiz),
-                        ),
-                        Expanded(child: Center(child: Text(to, style: style))),
-                      ],
-                    ),
+                  LangSlider(
+                    bnToEn: _bnToEn,
+                    onChanged: (bool v) => setState(() => _bnToEn = v),
                   ),
                   const SizedBox(height: 6),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: FilterChip(
-                      avatar: const Icon(Icons.auto_fix_high, size: 18),
-                      label: const Text('ভাষা নিজে থেকে চিনুক'),
-                      selected: _auto,
-                      onSelected: (bool v) {
-                        setState(() => _auto = v);
-                        if (v) _detect(_input.text);
-                      },
-                    ),
+                  Text(
+                    _bnToEn ? 'বাংলা থেকে English অনুবাদ' : 'English থেকে বাংলা অনুবাদ',
+                    style: TextStyle(color: cs.outline, fontSize: 12),
                   ),
                 ],
               );
@@ -1032,9 +1125,9 @@ jobs:
               );
             }
           }
-          EOF_941090_1
+          EOF_320918_1
           mkdir -p "$(dirname 'lib/crop_page.dart')"
-          cat > 'lib/crop_page.dart' <<'EOF_645825_2'
+          cat > 'lib/crop_page.dart' <<'EOF_189671_2'
           import 'dart:io';
 
           import 'package:flutter/material.dart';
@@ -1065,6 +1158,17 @@ jobs:
             double _t = 0.04;
             double _r = 0.96;
             double _b = 0.96;
+            int _rot = 0; // clockwise quarter turns
+
+            void _rotate(int step) {
+              setState(() {
+                _rot = (_rot + step + 4) % 4;
+                _l = 0.04;
+                _t = 0.04;
+                _r = 0.96;
+                _b = 0.96;
+              });
+            }
 
             double _clamp(double v, double lo, double hi) {
               if (v < lo) return lo;
@@ -1141,7 +1245,10 @@ jobs:
                       child: Stack(
                         children: [
                           Positioned.fill(
-                            child: Image.file(File(widget.path), fit: BoxFit.fill),
+                            child: RotatedBox(
+                              quarterTurns: _rot,
+                              child: Image.file(File(widget.path), fit: BoxFit.fill),
+                            ),
                           ),
                           Positioned.fill(
                             child: IgnorePointer(
@@ -1183,7 +1290,7 @@ jobs:
                   title: const Text('লেখার অংশ বেছে নিন'),
                   actions: [
                     TextButton(
-                      onPressed: () => Navigator.pop(context, <double>[0.0, 0.0, 1.0, 1.0]),
+                      onPressed: () => Navigator.pop(context, <double>[0.0, 0.0, 1.0, 1.0, _rot.toDouble()]),
                       child: const Text('পুরো ছবি'),
                     ),
                   ],
@@ -1194,7 +1301,9 @@ jobs:
                       Expanded(
                         child: LayoutBuilder(
                           builder: (BuildContext context, BoxConstraints c) {
-                            final double ar = widget.imgW / widget.imgH;
+                            final double ar = _rot.isOdd
+                                ? widget.imgH / widget.imgW
+                                : widget.imgW / widget.imgH;
                             double aw = c.maxWidth - 2 * _pad;
                             double ah = aw / ar;
                             if (ah > c.maxHeight - 2 * _pad) {
@@ -1205,10 +1314,26 @@ jobs:
                           },
                         ),
                       ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          IconButton.filledTonal(
+                            tooltip: 'বামে ঘোরান',
+                            onPressed: () => _rotate(-1),
+                            icon: const Icon(Icons.rotate_left),
+                          ),
+                          const SizedBox(width: 16),
+                          IconButton.filledTonal(
+                            tooltip: 'ডানে ঘোরান',
+                            onPressed: () => _rotate(1),
+                            icon: const Icon(Icons.rotate_right),
+                          ),
+                        ],
+                      ),
                       const Padding(
                         padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
                         child: Text(
-                          'কোণা টেনে শুধু যে অংশের লেখা দরকার সেটুকু রাখুন। ফ্রেমের ভেতরে টেনে সরানো যায়।',
+                          'ছবি সোজা করতে ঘোরান। কোণা টেনে শুধু দরকারি অংশটুকু রাখুন, ফ্রেমের ভেতরে টেনে সরানো যায়।',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 13),
                         ),
@@ -1220,7 +1345,7 @@ jobs:
                             minimumSize: const Size.fromHeight(52),
                           ),
                           onPressed: () =>
-                              Navigator.pop(context, <double>[_l, _t, _r, _b]),
+                              Navigator.pop(context, <double>[_l, _t, _r, _b, _rot.toDouble()]),
                           icon: const Icon(Icons.document_scanner),
                           label: const Text(
                             'এই অংশ থেকে লেখা পড়ুন',
@@ -1261,9 +1386,9 @@ jobs:
             bool shouldRepaint(_DimPainter old) =>
                 old.l != l || old.t != t || old.r != r || old.b != b;
           }
-          EOF_645825_2
+          EOF_189671_2
           mkdir -p "$(dirname 'lib/history.dart')"
-          cat > 'lib/history.dart' <<'EOF_796533_3'
+          cat > 'lib/history.dart' <<'EOF_518748_3'
           import 'dart:convert';
 
           import 'package:flutter/material.dart';
@@ -1433,13 +1558,13 @@ jobs:
               );
             }
           }
-          EOF_796533_3
+          EOF_518748_3
 
       - name: Write Kotlin files
         run: |
           set -e
           mkdir -p "$(dirname 'android_overlay/kotlin/MainActivity.kt')"
-          cat > 'android_overlay/kotlin/MainActivity.kt' <<'EOF_497102_0'
+          cat > 'android_overlay/kotlin/MainActivity.kt' <<'EOF_266397_0'
           package com.fahad.offline_translator
 
           import com.fahad.engine.NativeEngine
@@ -1520,8 +1645,10 @@ jobs:
                       "ocr" -> worker.execute {
                           try {
                               engine.release() // free RAM for OCR; the model reloads on the next translate
-                              val c = call.argument<List<Double>>("crop")?.toDoubleArray()
-                              val r = OcrEngine(applicationContext).recognize(call.argument<String>("path")!!, c)
+                              val cl = call.argument<List<Double>>("crop")
+                              val c = cl?.take(4)?.toDoubleArray()
+                              val rot = if (cl != null && cl.size > 4) cl[4].toInt() else 0
+                              val r = OcrEngine(applicationContext).recognize(call.argument<String>("path")!!, c, rot)
                               ui.post { result.success(r) }
                           } catch (e: Throwable) {
                               ui.post { result.error("OCR", e.message ?: e.toString(), null) }
@@ -1552,9 +1679,9 @@ jobs:
                   super.onDestroy()
               }
           }
-          EOF_497102_0
+          EOF_266397_0
           mkdir -p "$(dirname 'android_overlay/kotlin/engine/NativeEngine.kt')"
-          cat > 'android_overlay/kotlin/engine/NativeEngine.kt' <<'EOF_409716_1'
+          cat > 'android_overlay/kotlin/engine/NativeEngine.kt' <<'EOF_277655_1'
           package com.fahad.engine
 
           import android.content.Context
@@ -1683,15 +1810,16 @@ jobs:
                   return res
               }
           }
-          EOF_409716_1
+          EOF_277655_1
           mkdir -p "$(dirname 'android_overlay/kotlin/engine/OcrEngine.kt')"
-          cat > 'android_overlay/kotlin/engine/OcrEngine.kt' <<'EOF_797090_2'
+          cat > 'android_overlay/kotlin/engine/OcrEngine.kt' <<'EOF_850653_2'
           package com.fahad.engine
 
           import android.content.Context
           import android.graphics.Bitmap
           import android.graphics.BitmapFactory
           import android.graphics.Matrix
+          import android.graphics.Rect
           import android.media.ExifInterface
           import com.googlecode.tesseract.android.TessBaseAPI
           import java.io.File
@@ -1765,11 +1893,23 @@ jobs:
                   }
               }
 
-              /** crop = [left, top, right, bottom] as fractions 0..1 of the prepared image, or null. */
-              fun recognize(path: String, crop: DoubleArray? = null, enhance: Boolean = true): String {
+              private class Line(val text: String, val rect: Rect, val score: Float)
+
+              /**
+               * crop = [left, top, right, bottom] as fractions 0..1 of the (rotated) prepared image, or null.
+               * rotQ = clockwise quarter turns chosen by the user.
+               */
+              fun recognize(path: String, crop: DoubleArray? = null, rotQ: Int = 0, enhance: Boolean = true): String {
                   ensureData()
                   var bmp = loadBitmap(path)
-                  if (crop != null && crop.size == 4) {
+                  val q = ((rotQ % 4) + 4) % 4
+                  if (q != 0) {
+                      val m = Matrix().apply { postRotate(90f * q) }
+                      val r = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                      if (r !== bmp) bmp.recycle()
+                      bmp = r
+                  }
+                  if (crop != null && crop.size >= 4) {
                       val l = (crop[0].coerceIn(0.0, 1.0) * bmp.width).toInt()
                       val t = (crop[1].coerceIn(0.0, 1.0) * bmp.height).toInt()
                       val r = (crop[2].coerceIn(0.0, 1.0) * bmp.width).toInt()
@@ -1780,22 +1920,121 @@ jobs:
                           bmp = c
                       }
                   }
+                  // small text reads much better when enlarged
+                  if (maxOf(bmp.width, bmp.height) < 1600) {
+                      val up = Bitmap.createScaledBitmap(bmp, bmp.width * 2, bmp.height * 2, true)
+                      if (up !== bmp) bmp.recycle()
+                      bmp = up
+                  }
                   if (enhance) {
                       val e = enhanceBitmap(bmp)
                       if (e !== bmp) bmp.recycle()
                       bmp = e
                   }
-                  val api = TessBaseAPI()
                   try {
-                      if (!api.init(dataRoot.absolutePath, LANGS.joinToString("+"))) {
-                          error("OCR ইঞ্জিন চালু করা যায়নি")
-                      }
-                      api.setImage(bmp)
-                      return cleanOcr(api.getUTF8Text() ?: "")
+                      // Two passes (English-only, Bengali-only) and a line-by-line choice of the better one:
+                      // a mixed page is read correctly in both scripts.
+                      val eng = readLines(bmp, "eng")
+                      val ben = readLines(bmp, "ben")
+                      return cleanOcr(joinLines(merge(eng, ben)))
                   } finally {
-                      api.recycle()
                       bmp.recycle()
                   }
+              }
+
+              private fun readLines(bmp: Bitmap, lang: String): List<Line> {
+                  val api = TessBaseAPI()
+                  try {
+                      if (!api.init(dataRoot.absolutePath, lang)) error("OCR ইঞ্জিন চালু করা যায়নি")
+                      api.setImage(bmp)
+                      api.getUTF8Text() // runs the recognition
+                      val it = api.getResultIterator() ?: return emptyList()
+                      val res = ArrayList<Line>()
+                      try {
+                          it.begin()
+                          do {
+                              val t = (it.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE) ?: "").trim()
+                              if (t.isNotEmpty()) {
+                                  val conf = it.confidence(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
+                                  res.add(Line(t, it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE),
+                                      score(t, conf)))
+                              }
+                          } while (it.next(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE))
+                      } finally {
+                          it.delete()
+                      }
+                      return res
+                  } finally {
+                      api.recycle()
+                  }
+              }
+
+              /** Confidence, reduced when many characters are neither Bengali nor plain ASCII (garbage). */
+              private fun score(text: String, conf: Float): Float {
+                  var good = 0
+                  var total = 0
+                  var bn = 0
+                  for (c in text) {
+                      if (c.isWhitespace()) continue
+                      total++
+                      if (c in '\u0980'..'\u09FF') { good++; bn++ } else if (c.code < 128) good++
+                  }
+                  if (total == 0) return 0f
+                  var sc = conf * good / total
+                  if (bn * 10 >= total * 3) sc *= 1.15f
+                  return sc
+              }
+
+              private fun overlaps(a: Rect, b: Rect): Boolean {
+                  val v = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+                  val h = minOf(a.right, b.right) - maxOf(a.left, b.left)
+                  return v > 0.5f * minOf(a.height(), b.height()) && h > 0
+              }
+
+              /** Keeps the reading order of the stronger pass and swaps in better lines from the other. */
+              private fun merge(a: List<Line>, b: List<Line>): List<Line> {
+                  val sa = a.sumOf { it.text.length * it.score.toDouble() }
+                  val sb = b.sumOf { it.text.length * it.score.toDouble() }
+                  val p = if (sa >= sb) a else b
+                  val q = if (sa >= sb) b else a
+                  val out = ArrayList<Line>(p)
+                  val used = BooleanArray(q.size)
+                  for (i in out.indices) {
+                      var best = -1
+                      for (j in q.indices) {
+                          if (used[j] || !overlaps(out[i].rect, q[j].rect)) continue
+                          if (best < 0 || q[j].score > q[best].score) best = j
+                      }
+                      if (best >= 0) {
+                          used[best] = true
+                          if (q[best].score > out[i].score) out[i] = q[best]
+                      }
+                  }
+                  for (j in q.indices) {
+                      if (used[j] || q[j].score < 50f) continue
+                      if (out.any { overlaps(it.rect, q[j].rect) }) continue
+                      var k = out.indexOfFirst { it.rect.top > q[j].rect.top }
+                      if (k < 0) k = out.size
+                      out.add(k, q[j])
+                  }
+                  return out
+              }
+
+              /** One line per row; a blank line where the gap to the previous line is large (new paragraph). */
+              private fun joinLines(lines: List<Line>): String {
+                  if (lines.isEmpty()) return ""
+                  val avg = lines.map { it.rect.height() }.average().toFloat()
+                  val sb = StringBuilder()
+                  var prev: Line? = null
+                  for (l in lines) {
+                      val pv = prev
+                      if (pv != null) {
+                          sb.append(if (l.rect.top - pv.rect.bottom > 0.8f * avg) "\n\n" else "\n")
+                      }
+                      sb.append(l.text)
+                      prev = l
+                  }
+                  return sb.toString()
               }
 
               /** Grayscale + removes uneven lighting / shadows (divides by a blurred background). */
@@ -1849,13 +2088,13 @@ jobs:
                   return out.joinToString("\n")
               }
           }
-          EOF_797090_2
+          EOF_850653_2
 
       - name: Write C++ files
         run: |
           set -e
           mkdir -p "$(dirname 'android_overlay/cpp/CMakeLists.txt')"
-          cat > 'android_overlay/cpp/CMakeLists.txt' <<'EOF_731382_0'
+          cat > 'android_overlay/cpp/CMakeLists.txt' <<'EOF_646210_0'
           cmake_minimum_required(VERSION 3.18)
           project(translator_jni CXX)
 
@@ -1901,9 +2140,9 @@ jobs:
             third_party/CTranslate2/include
             third_party/sentencepiece/src)
           target_link_libraries(translator_jni PRIVATE ctranslate2 sentencepiece-static log)
-          EOF_731382_0
+          EOF_646210_0
           mkdir -p "$(dirname 'android_overlay/cpp/translator_jni.cpp')"
-          cat > 'android_overlay/cpp/translator_jni.cpp' <<'EOF_760539_1'
+          cat > 'android_overlay/cpp/translator_jni.cpp' <<'EOF_23156_1'
           #include <jni.h>
           #include <memory>
           #include <mutex>
@@ -1994,13 +2233,13 @@ jobs:
               return env->NewStringUTF((std::string("\x01") + "ERR:" + e.what()).c_str());
             }
           }
-          EOF_760539_1
+          EOF_23156_1
 
       - name: Write build scripts
         run: |
           set -e
           mkdir -p "$(dirname 'scripts/convert_models.py')"
-          cat > 'scripts/convert_models.py' <<'EOF_495169_0'
+          cat > 'scripts/convert_models.py' <<'EOF_501557_0'
           #!/usr/bin/env python3
           """Convert NLLB-200 distilled 600M to CTranslate2 int8 and verify it.
 
@@ -2085,9 +2324,9 @@ jobs:
 
           if __name__ == "__main__":
               main()
-          EOF_495169_0
+          EOF_501557_0
           mkdir -p "$(dirname 'scripts/patch_gradle.py')"
-          cat > 'scripts/patch_gradle.py' <<'EOF_412237_1'
+          cat > 'scripts/patch_gradle.py' <<'EOF_68408_1'
           #!/usr/bin/env python3
           """Patch the app-level Gradle file generated by `flutter create`.
 
@@ -2184,9 +2423,9 @@ jobs:
                       rf.write_text(rs.replace("mavenCentral()", "mavenCentral()\n" + line, 1))
                       print("jitpack added to", rf)
           print("patched", f)
-          EOF_412237_1
+          EOF_68408_1
           mkdir -p "$(dirname 'scripts/patch_manifest.py')"
-          cat > 'scripts/patch_manifest.py' <<'EOF_739825_2'
+          cat > 'scripts/patch_manifest.py' <<'EOF_866396_2'
           #!/usr/bin/env python3
           """Patch AndroidManifest.xml: short launcher name + camera intent visibility.
 
@@ -2218,9 +2457,9 @@ jobs:
 
           path.write_text(text, encoding="utf-8")
           print("manifest patched:", path)
-          EOF_739825_2
+          EOF_866396_2
           mkdir -p "$(dirname 'scripts/make_logo.py')"
-          cat > 'scripts/make_logo.py' <<'EOF_726279_3'
+          cat > 'scripts/make_logo.py' <<'EOF_253942_3'
           #!/usr/bin/env python3
           """Draw the app logo (translate symbol on a gradient background) and Android launcher icons.
 
@@ -2399,7 +2638,7 @@ jobs:
 
           if __name__ == "__main__":
               main()
-          EOF_726279_3
+          EOF_253942_3
 
       - name: Install model conversion dependencies
         run: |
