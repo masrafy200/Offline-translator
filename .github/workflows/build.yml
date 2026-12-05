@@ -2,20 +2,31 @@
 #
 # How to use: put ONLY this file in a GitHub repo at .github/workflows/build.yml,
 # then Actions tab -> "Build Offline Translator APK" -> Run workflow.
-# It writes all app code itself, converts + tests the translation model, builds
-# the APK (model + OCR data inside, fully offline) and uploads it as an artifact.
+# It writes all app code itself, converts + tests the translation model, publishes the
+# model files to this repo's Release "models-v1" (once; the repo must be public so the
+# app can download them), builds a small APK and uploads it as an artifact.
+# The app downloads the model on first start and works offline afterwards.
 # Any failing step stops the build, so a broken APK is never produced.
 
 name: Build Offline Translator APK
 
 on:
   workflow_dispatch:
+    inputs:
+      force_models:
+        description: "Convert and publish the model files again"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
@@ -50,11 +61,11 @@ jobs:
         run: |
           set -e
           mkdir -p "$(dirname 'pubspec.yaml')"
-          cat > 'pubspec.yaml' <<'EOF_574671_0'
+          cat > 'pubspec.yaml' <<'EOF_182b91_0'
           name: offline_translator
           description: অফলাইন বাংলা-ইংরেজি অনুবাদক
           publish_to: "none"
-          version: 0.3.2+5
+          version: 0.4.0+6
 
           environment:
             sdk: ">=3.3.0 <4.0.0"
@@ -68,11 +79,10 @@ jobs:
             uses-material-design: true
             assets:
               - assets/logo.png
-          EOF_574671_0
+          EOF_182b91_0
           mkdir -p "$(dirname 'lib/main.dart')"
-          cat > 'lib/main.dart' <<'EOF_320918_1'
+          cat > 'lib/main.dart' <<'EOF_d3e93d_1'
           import 'dart:async';
-          import 'dart:math';
 
           import 'package:flutter/material.dart';
           import 'package:flutter/services.dart';
@@ -82,40 +92,6 @@ jobs:
           import 'history.dart';
 
           const String kAppName = 'অনুবাদক';
-
-          // Motivational messages shown on the loading screens. A random order is used every time.
-          const List<String> kMotivations = <String>[
-            "ছোট ছোট চেষ্টাই একদিন বড় সাফল্য এনে দেয়।",
-            "আজকের একটু অনুশীলন কালকের আত্মবিশ্বাস হয়ে ফিরে আসে।",
-            "ভুল করা মানে হেরে যাওয়া নয়, ভুল মানে শেখার সুযোগ।",
-            "যে থামে না, সে একদিন ঠিকই পৌঁছে যায়।",
-            "নতুন একটা ভাষা মানে নতুন একটা জানালা। পৃথিবীটা তখন আরও বড় দেখায়।",
-            "'পারছি না' বলার আগে একবার বলে দেখুন, 'আরেকবার চেষ্টা করি।'",
-            "ধৈর্য আর অধ্যবসায় থাকলে অসম্ভবও সম্ভব হয়।",
-            "স্বপ্ন দেখুন, তারপর একটু একটু করে সেটাকে বাস্তব করুন।",
-            "প্রতিদিন মাত্র ১% করে এগোলেও এক বছরে অনেক দূর যাওয়া যায়।",
-            "কঠিন মনে হওয়া কাজও শুরু করলে অর্ধেক সহজ হয়ে যায়।",
-            "হাল ছাড়বেন না। আজকের কষ্টই কালকের গর্ব।",
-            "নিজের ওপর বিশ্বাস রাখুন। আপনি যতটা ভাবেন, তার চেয়েও বেশি পারেন।",
-            "সফলতার পথ সোজা নয়, কিন্তু প্রতিটি বাঁক আপনাকে আরও শক্ত করে।",
-            "আপনি যা শিখছেন, তা কেউ কেড়ে নিতে পারবে না।",
-            "যত বেশি ভাষা জানবেন, তত বেশি মানুষের মনের কাছে পৌঁছাতে পারবেন।",
-            "আজ যেটা কঠিন, কিছুদিন পর সেটাই অভ্যাস।",
-            "পড়ে যাওয়া লজ্জার নয়, আর না ওঠাটাই আফসোসের।",
-            "প্রতিটি নতুন শব্দ আপনার জগৎটাকে একটু একটু করে বড় করে।",
-            "ধীরে হলেও এগিয়ে চলুন। থেমে থাকার চেয়ে ধীরে চলা অনেক ভালো।",
-            "লক্ষ্য ঠিক রাখুন, বাকিটা সময় আর পরিশ্রম সামলে নেবে।",
-            "সবাই একদিন নতুন ছিল। শুরু করাটাই আসল সাহস।",
-            "আপনার চেষ্টা আজ কেউ না দেখলেও, ফল একদিন সবাই দেখবে।",
-            "ভয় পেলে শেখা থেমে যায়, সাহস করলে পথ খুলে যায়।",
-            "আজ নিজের সেরাটা দিন, কাল আরও ভালো করার সুযোগ পাবেন।",
-            "ছোট জয়গুলোও উদযাপন করুন, ওগুলোই বড় জয়ের সিঁড়ি।",
-            "জ্ঞান এমন সম্পদ, যা বিলালে কমে না, বরং বাড়ে।",
-            "চেষ্টা করতে করতেই মানুষ দক্ষ হয়ে ওঠে।",
-            "আপনি একা নন। প্রত্যেকেই কখনো না কখনো আটকে যায়, তারপর আবার এগোয়।",
-            "প্রতিটি অনুবাদ একটা সেতু, দুই ভাষার আর দুই মনের।",
-            "আজকের দিনটা নতুন, নতুন করে শুরু করার জন্য এর চেয়ে ভালো সময় আর নেই।",
-          ];
 
           const int kWarnChars = 4000;
           const int kMaxChars = 60000;
@@ -139,6 +115,24 @@ jobs:
           class TranslatorApp extends StatelessWidget {
             const TranslatorApp({super.key});
 
+            static ThemeData _theme(Color seed, Brightness b) {
+              return ThemeData(
+                colorSchemeSeed: seed,
+                useMaterial3: true,
+                brightness: b,
+                pageTransitionsTheme: const PageTransitionsTheme(
+                  builders: <TargetPlatform, PageTransitionsBuilder>{
+                    TargetPlatform.android: ZoomPageTransitionsBuilder(),
+                  },
+                ),
+                filledButtonTheme: FilledButtonThemeData(
+                  style: FilledButton.styleFrom(
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                  ),
+                ),
+              );
+            }
+
             @override
             Widget build(BuildContext context) {
               const seed = Color(0xFF0F766E);
@@ -146,143 +140,9 @@ jobs:
                 title: kAppName,
                 debugShowCheckedModeBanner: false,
                 themeMode: ThemeMode.system,
-                theme: ThemeData(
-                  colorSchemeSeed: seed,
-                  useMaterial3: true,
-                  brightness: Brightness.light,
-                ),
-                darkTheme: ThemeData(
-                  colorSchemeSeed: seed,
-                  useMaterial3: true,
-                  brightness: Brightness.dark,
-                ),
+                theme: _theme(seed, Brightness.light),
+                darkTheme: _theme(seed, Brightness.dark),
                 home: const TranslateScreen(),
-              );
-            }
-          }
-
-          /// Logo with a gentle "breathing" animation.
-          class PulseLogo extends StatefulWidget {
-            const PulseLogo({super.key, this.size = 96});
-
-            final double size;
-
-            @override
-            State<PulseLogo> createState() => _PulseLogoState();
-          }
-
-          class _PulseLogoState extends State<PulseLogo>
-              with SingleTickerProviderStateMixin {
-            late final AnimationController _controller;
-            late final Animation<double> _scale;
-
-            @override
-            void initState() {
-              super.initState();
-              _controller = AnimationController(
-                vsync: this,
-                duration: const Duration(milliseconds: 1400),
-              )..repeat(reverse: true);
-              _scale = Tween<double>(begin: 0.93, end: 1.07).animate(
-                CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
-              );
-            }
-
-            @override
-            void dispose() {
-              _controller.dispose();
-              super.dispose();
-            }
-
-            @override
-            Widget build(BuildContext context) {
-              return ScaleTransition(
-                scale: _scale,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(widget.size * 0.22),
-                  child: Image.asset(
-                    'assets/logo.png',
-                    width: widget.size,
-                    height: widget.size,
-                  ),
-                ),
-              );
-            }
-          }
-
-          /// A card with a random learning tip that changes every few seconds.
-          class TipBox extends StatefulWidget {
-            const TipBox({super.key});
-
-            @override
-            State<TipBox> createState() => _TipBoxState();
-          }
-
-          class _TipBoxState extends State<TipBox> {
-            late final List<String> _order;
-            int _index = 0;
-            Timer? _timer;
-
-            @override
-            void initState() {
-              super.initState();
-              _order = List<String>.from(kMotivations)..shuffle(Random());
-              _timer = Timer.periodic(const Duration(seconds: 6), (Timer t) {
-                if (mounted) {
-                  setState(() => _index = (_index + 1) % _order.length);
-                }
-              });
-            }
-
-            @override
-            void dispose() {
-              _timer?.cancel();
-              super.dispose();
-            }
-
-            @override
-            Widget build(BuildContext context) {
-              final cs = Theme.of(context).colorScheme;
-              return Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: cs.secondaryContainer,
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.auto_awesome,
-                            size: 20, color: cs.onSecondaryContainer),
-                        const SizedBox(width: 8),
-                        Text(
-                          'আজকের অনুপ্রেরণা',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: cs.onSecondaryContainer,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 500),
-                      child: Text(
-                        _order[_index],
-                        key: ValueKey<int>(_index),
-                        style: TextStyle(
-                          fontSize: 15,
-                          height: 1.5,
-                          color: cs.onSecondaryContainer,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
               );
             }
           }
@@ -309,6 +169,16 @@ jobs:
               if (v < lo) return lo;
               if (v > hi) return hi;
               return v;
+            }
+
+            Widget _bottomArea(ColorScheme cs) {
+              if (_busyMsg != null) {
+                return KeyedSubtree(key: const ValueKey<int>(1), child: _busyCard(cs));
+              }
+              if (_output.isNotEmpty) {
+                return KeyedSubtree(key: const ValueKey<int>(2), child: _resultCard(cs));
+              }
+              return const SizedBox.shrink(key: ValueKey<int>(0));
             }
 
             @override
@@ -422,7 +292,8 @@ jobs:
             State<TranslateScreen> createState() => _TranslateScreenState();
           }
 
-          class _TranslateScreenState extends State<TranslateScreen> {
+          class _TranslateScreenState extends State<TranslateScreen>
+              with WidgetsBindingObserver {
             static const MethodChannel _channel =
                 MethodChannel('offline_translator/engine');
 
@@ -432,9 +303,13 @@ jobs:
             final List<HistoryItem> _history = <HistoryItem>[];
 
             bool _bnToEn = true;
+            bool _photoFlow = false;
+            bool _checking = true;
             bool _ready = false;
-            double _progress = 0;
-            String _error = '';
+            bool _dlBusy = false;
+            int _dlDone = 0;
+            int _dlTotal = 0;
+            String _dlError = '';
             String _output = '';
             String? _busyMsg;
             bool _translating = false;
@@ -446,10 +321,15 @@ jobs:
             @override
             void initState() {
               super.initState();
+              WidgetsBinding.instance.addObserver(this);
               _channel.setMethodCallHandler((MethodCall call) async {
                 if (!mounted) return;
-                if (call.method == 'progress') {
-                  setState(() => _progress = (call.arguments as num).toDouble());
+                if (call.method == 'dlprogress') {
+                  final List<dynamic> a = call.arguments as List<dynamic>;
+                  setState(() {
+                    _dlDone = (a[0] as num).toInt();
+                    _dlTotal = (a[1] as num).toInt();
+                  });
                 } else if (call.method == 'tprogress') {
                   final List<dynamic> a = call.arguments as List<dynamic>;
                   setState(() {
@@ -467,22 +347,86 @@ jobs:
             }
 
             @override
+            void didChangeAppLifecycleState(AppLifecycleState state) {
+              // back from the background: bring the model back quietly (not while a photo is being handled)
+              if (state == AppLifecycleState.resumed &&
+                  _ready &&
+                  !_photoFlow &&
+                  _busyMsg == null) {
+                unawaited(_warmUp());
+              }
+            }
+
+            @override
             void dispose() {
+              WidgetsBinding.instance.removeObserver(this);
               _input.dispose();
               super.dispose();
             }
 
             Future<void> _prepare() async {
               try {
-                await _channel.invokeMethod('prepare');
+                final bool ok = await _channel.invokeMethod<bool>('modelStatus') ?? false;
                 if (!mounted) return;
-                setState(() => _ready = true);
-                _loadHistory();
-                _recoverLostPhoto();
+                setState(() {
+                  _checking = false;
+                  _ready = ok;
+                });
+                if (ok) _afterReady();
               } on PlatformException catch (e) {
                 if (mounted) {
-                  setState(() => _error = 'ইঞ্জিন চালু করা যায়নি: ${e.message}');
+                  setState(() {
+                    _checking = false;
+                    _dlError = e.message ?? 'ত্রুটি';
+                  });
                 }
+              }
+            }
+
+            void _afterReady() {
+              _loadHistory();
+              _recoverLostPhoto();
+              unawaited(_warmUp());
+            }
+
+            /// Loads the translation model quietly in the background (nothing is shown).
+            Future<void> _warmUp() async {
+              try {
+                await _channel.invokeMethod('preload');
+              } catch (_) {
+                // it is loaded on demand when translating
+              }
+            }
+
+            Future<void> _download() async {
+              if (_dlBusy) return;
+              setState(() {
+                _dlBusy = true;
+                _dlError = '';
+              });
+              try {
+                await _channel.invokeMethod('download');
+                if (!mounted) return;
+                setState(() {
+                  _dlBusy = false;
+                  _ready = true;
+                });
+                _afterReady();
+              } on PlatformException catch (e) {
+                if (mounted) {
+                  setState(() {
+                    _dlBusy = false;
+                    _dlError = e.message ?? 'ডাউনলোড হয়নি';
+                  });
+                }
+              }
+            }
+
+            Future<void> _cancelDownload() async {
+              try {
+                await _channel.invokeMethod('cancelDownload');
+              } catch (_) {
+                // ignore
               }
             }
 
@@ -521,6 +465,7 @@ jobs:
 
             Future<void> _scan(ImageSource source) async {
               if (_busyMsg != null) return;
+              _photoFlow = true;
               try {
                 // Free RAM first (the model reloads by itself when translating) so
                 // Android does not close the app while the camera is open.
@@ -531,15 +476,21 @@ jobs:
                   maxHeight: 3000,
                   imageQuality: 95,
                 );
-                if (file == null) return;
+                if (file == null) {
+                  unawaited(_warmUp());
+                  return;
+                }
                 await _openCrop(file.path);
               } catch (e) {
+                unawaited(_warmUp());
                 if (mounted) {
                   setState(() {
                     _busyMsg = null;
                     _output = 'ছবি নেওয়া যায়নি: $e';
                   });
                 }
+              } finally {
+                _photoFlow = false;
               }
             }
 
@@ -547,7 +498,7 @@ jobs:
             Future<void> _openCrop(String path) async {
               if (!mounted) return;
               setState(() {
-                _busyMsg = 'ছবি প্রস্তুত হচ্ছে…';
+                _busyMsg = 'ছবি খোলা হচ্ছে…';
                 _output = '';
               });
               try {
@@ -568,7 +519,10 @@ jobs:
                         CropPage(path: prepared, imgW: w, imgH: h),
                   ),
                 );
-                if (crop == null || !mounted) return;
+                if (crop == null || !mounted) {
+                  unawaited(_warmUp());
+                  return;
+                }
                 await _runOcr(prepared, crop);
               } on PlatformException catch (e) {
                 if (mounted) {
@@ -583,7 +537,7 @@ jobs:
             Future<void> _runOcr(String path, List<double> crop) async {
               if (!mounted) return;
               setState(() {
-                _busyMsg = 'ছবি থেকে লেখা পড়া হচ্ছে…';
+                _busyMsg = 'লেখা পড়া হচ্ছে…';
                 _output = '';
               });
               try {
@@ -611,6 +565,8 @@ jobs:
                     _output = 'OCR ত্রুটি: ${e.message}';
                   });
                 }
+              } finally {
+                unawaited(_warmUp());
               }
             }
 
@@ -661,7 +617,7 @@ jobs:
               FocusScope.of(context).unfocus();
               final bool dir = _bnToEn;
               setState(() {
-                _busyMsg = 'অনুবাদ হচ্ছে… (মডেল লোড হতে একটু সময় লাগতে পারে)';
+                _busyMsg = 'অনুবাদ হচ্ছে…';
                 _translating = true;
                 _wasCancelled = false;
                 _output = '';
@@ -772,84 +728,70 @@ jobs:
 
             // ------------------------------------------------------------------ UI
 
-            Widget _loadingScreen() {
-              final String pct = (_progress * 100).clamp(0, 100).toStringAsFixed(0);
+            Widget _splash() {
               return Scaffold(
-                body: Container(
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [Color(0xFF14B8A6), Color(0xFF2563EB), Color(0xFF7C3AED)],
-                    ),
+                body: Center(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(28),
+                    child: Image.asset('assets/logo.png', width: 108, height: 108),
                   ),
-                  child: SafeArea(
-                    child: Center(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const PulseLogo(size: 112),
-                            const SizedBox(height: 18),
-                            const Text(
-                              kAppName,
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 28,
-                                fontWeight: FontWeight.w800,
-                              ),
+                ),
+              );
+            }
+
+            String _mb(int bytes) => bnNum((bytes / 1048576).round());
+
+            Widget _downloadScreen(ColorScheme cs) {
+              final double? value = _dlTotal > 0 ? _dlDone / _dlTotal : null;
+              return Scaffold(
+                body: SafeArea(
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 32),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(26),
+                            child: Image.asset('assets/logo.png', width: 96, height: 96),
+                          ),
+                          const SizedBox(height: 28),
+                          if (_dlBusy) ...[
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: LinearProgressIndicator(value: value, minHeight: 10),
                             ),
-                            const SizedBox(height: 6),
-                            const Text(
-                              'অফলাইন বাংলা ও English অনুবাদক',
-                              style: TextStyle(color: Colors.white70, fontSize: 14),
+                            const SizedBox(height: 10),
+                            Text(
+                              _dlTotal > 0
+                                  ? '${bnNum((_dlDone * 100 ~/ _dlTotal))}%  ·  ${_mb(_dlDone)} / ${_mb(_dlTotal)} MB'
+                                  : '',
+                              style: TextStyle(color: cs.onSurfaceVariant),
                             ),
-                            const SizedBox(height: 28),
-                            if (_error.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            TextButton(
+                              onPressed: _cancelDownload,
+                              child: const Text('থামান'),
+                            ),
+                          ] else ...[
+                            if (_dlError.isNotEmpty) ...[
                               Text(
-                                _error,
+                                _dlError,
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(color: Colors.white),
+                                style: TextStyle(color: cs.error),
                               ),
-                              const SizedBox(height: 12),
-                              FilledButton(
-                                onPressed: () {
-                                  setState(() {
-                                    _error = '';
-                                    _progress = 0;
-                                  });
-                                  _prepare();
-                                },
-                                child: const Text('আবার চেষ্টা করুন'),
-                              ),
-                            ] else ...[
-                              const Text(
-                                'প্রস্তুত হচ্ছে… প্রথমবার একটু সময় লাগে (অফলাইন)',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: Colors.white),
-                              ),
-                              const SizedBox(height: 12),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: LinearProgressIndicator(
-                                  value: _progress > 0 ? _progress : null,
-                                  minHeight: 10,
-                                  backgroundColor: Colors.white24,
-                                ),
-                              ),
-                              if (_progress > 0) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  '$pct%',
-                                  style: const TextStyle(color: Colors.white70),
-                                ),
-                              ],
+                              const SizedBox(height: 14),
                             ],
-                            const SizedBox(height: 28),
-                            const TipBox(),
+                            FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size.fromHeight(54),
+                              ),
+                              onPressed: _download,
+                              icon: const Icon(Icons.download),
+                              label: Text(_dlError.isEmpty ? 'মডেল নামান' : 'আবার চেষ্টা'),
+                            ),
                           ],
-                        ),
+                        ],
                       ),
                     ),
                   ),
@@ -858,18 +800,9 @@ jobs:
             }
 
             Widget _languageBar(ColorScheme cs) {
-              return Column(
-                children: [
-                  LangSlider(
-                    bnToEn: _bnToEn,
-                    onChanged: (bool v) => setState(() => _bnToEn = v),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    _bnToEn ? 'বাংলা থেকে English অনুবাদ' : 'English থেকে বাংলা অনুবাদ',
-                    style: TextStyle(color: cs.outline, fontSize: 12),
-                  ),
-                ],
+              return LangSlider(
+                bnToEn: _bnToEn,
+                onChanged: (bool v) => setState(() => _bnToEn = v),
               );
             }
 
@@ -878,7 +811,7 @@ jobs:
                 padding: const EdgeInsets.fromLTRB(16, 10, 8, 4),
                 decoration: BoxDecoration(
                   color: cs.surface,
-                  borderRadius: BorderRadius.circular(22),
+                  borderRadius: BorderRadius.circular(26),
                   border: Border.all(color: cs.outlineVariant),
                 ),
                 child: Column(
@@ -892,7 +825,7 @@ jobs:
                       style: const TextStyle(fontSize: 18, height: 1.4),
                       decoration: const InputDecoration(
                         border: InputBorder.none,
-                        hintText: 'এখানে লিখুন, পেস্ট করুন অথবা ছবি থেকে নিন…',
+                        hintText: 'লিখুন…',
                       ),
                     ),
                     Row(
@@ -961,7 +894,7 @@ jobs:
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
                       color: cs.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(22),
+                      borderRadius: BorderRadius.circular(26),
                     ),
                     child: Column(
                       children: [
@@ -996,8 +929,6 @@ jobs:
                       ],
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  const TipBox(),
                 ],
               );
             }
@@ -1009,7 +940,7 @@ jobs:
                 padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
                 decoration: BoxDecoration(
                   color: cs.primaryContainer,
-                  borderRadius: BorderRadius.circular(22),
+                  borderRadius: BorderRadius.circular(26),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1060,10 +991,9 @@ jobs:
 
             @override
             Widget build(BuildContext context) {
-              if (!_ready) {
-                return _loadingScreen();
-              }
               final ColorScheme cs = Theme.of(context).colorScheme;
+              if (_checking) return _splash();
+              if (!_ready) return _downloadScreen(cs);
               return Scaffold(
                 appBar: AppBar(
                   titleSpacing: 14,
@@ -1090,6 +1020,7 @@ jobs:
                 ),
                 body: SafeArea(
                   child: ListView(
+                    physics: const BouncingScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                     children: [
                       _languageBar(cs),
@@ -1100,7 +1031,7 @@ jobs:
                       const SizedBox(height: 12),
                       FilledButton.icon(
                         style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(54),
+                          minimumSize: const Size.fromHeight(58),
                         ),
                         onPressed: _busyMsg != null ? null : _translate,
                         icon: const Icon(Icons.translate),
@@ -1110,13 +1041,15 @@ jobs:
                         ),
                       ),
                       const SizedBox(height: 16),
-                      if (_busyMsg != null) _busyCard(cs),
-                      if (_busyMsg == null && _output.isNotEmpty) _resultCard(cs),
-                      const SizedBox(height: 18),
-                      Center(
-                        child: Text(
-                          'AI অনুবাদ, ভুল থাকতে পারে',
-                          style: TextStyle(color: cs.outline, fontSize: 12),
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 280),
+                        curve: Curves.easeOutCubic,
+                        alignment: Alignment.topCenter,
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 240),
+                          switchInCurve: Curves.easeOut,
+                          switchOutCurve: Curves.easeIn,
+                          child: _bottomArea(cs),
                         ),
                       ),
                     ],
@@ -1125,9 +1058,9 @@ jobs:
               );
             }
           }
-          EOF_320918_1
+          EOF_d3e93d_1
           mkdir -p "$(dirname 'lib/crop_page.dart')"
-          cat > 'lib/crop_page.dart' <<'EOF_189671_2'
+          cat > 'lib/crop_page.dart' <<'EOF_4221d0_2'
           import 'dart:io';
 
           import 'package:flutter/material.dart';
@@ -1330,14 +1263,7 @@ jobs:
                           ),
                         ],
                       ),
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
-                        child: Text(
-                          'ছবি সোজা করতে ঘোরান। কোণা টেনে শুধু দরকারি অংশটুকু রাখুন, ফ্রেমের ভেতরে টেনে সরানো যায়।',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 13),
-                        ),
-                      ),
+                      const SizedBox(height: 8),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                         child: FilledButton.icon(
@@ -1386,9 +1312,9 @@ jobs:
             bool shouldRepaint(_DimPainter old) =>
                 old.l != l || old.t != t || old.r != r || old.b != b;
           }
-          EOF_189671_2
+          EOF_4221d0_2
           mkdir -p "$(dirname 'lib/history.dart')"
-          cat > 'lib/history.dart' <<'EOF_518748_3'
+          cat > 'lib/history.dart' <<'EOF_f995af_3'
           import 'dart:convert';
 
           import 'package:flutter/material.dart';
@@ -1558,21 +1484,24 @@ jobs:
               );
             }
           }
-          EOF_518748_3
+          EOF_f995af_3
 
       - name: Write Kotlin files
         run: |
           set -e
           mkdir -p "$(dirname 'android_overlay/kotlin/MainActivity.kt')"
-          cat > 'android_overlay/kotlin/MainActivity.kt' <<'EOF_266397_0'
+          cat > 'android_overlay/kotlin/MainActivity.kt' <<'EOF_1022aa_0'
           package com.fahad.offline_translator
 
+          import com.fahad.engine.ModelConfig
+          import com.fahad.engine.ModelDownloader
           import com.fahad.engine.NativeEngine
           import com.fahad.engine.OcrEngine
           import io.flutter.embedding.android.FlutterActivity
           import io.flutter.embedding.engine.FlutterEngine
           import io.flutter.plugin.common.MethodCall
           import io.flutter.plugin.common.MethodChannel
+          import android.app.ActivityManager
           import android.os.Handler
           import android.os.Looper
           import android.view.WindowManager
@@ -1580,10 +1509,26 @@ jobs:
           import java.util.concurrent.Executors
 
           class MainActivity : FlutterActivity() {
+              // One worker thread runs every model operation (load, translate, OCR, release) in order.
               private val worker = Executors.newSingleThreadExecutor()
+              private val dlWorker = Executors.newSingleThreadExecutor()
               private val ui = Handler(Looper.getMainLooper())
               private lateinit var engine: NativeEngine
               private lateinit var channel: MethodChannel
+              private var downloader: ModelDownloader? = null
+              @Volatile private var foreground = true
+
+              /** Gives the model back to the system when the app stayed in the background for a while. */
+              private val idleRelease = Runnable {
+                  worker.execute { if (!foreground) engine.release() }
+              }
+
+              private fun enoughMemory(): Boolean {
+                  val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+                  val mi = ActivityManager.MemoryInfo()
+                  am.getMemoryInfo(mi)
+                  return !mi.lowMemory && mi.availMem > 1_200_000_000L
+              }
 
               override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
                   super.configureFlutterEngine(flutterEngine)
@@ -1595,14 +1540,33 @@ jobs:
 
               private fun handle(call: MethodCall, result: MethodChannel.Result) {
                   when (call.method) {
-                      "prepare" -> worker.execute {
+                      "modelStatus" -> result.success(engine.isInstalled())
+                      "preload" -> worker.execute {
+                          // quiet background load; skipped when RAM is low (it then loads on demand)
+                          var ok = false
                           try {
-                              engine.prepare { p -> ui.post { channel.invokeMethod("progress", p.toDouble()) } }
+                              if (engine.isInstalled() && enoughMemory()) {
+                                  engine.ensureLoaded()
+                                  ok = true
+                              }
+                          } catch (e: Throwable) {
+                              ok = false
+                          }
+                          ui.post { result.success(ok) }
+                      }
+                      "download" -> dlWorker.execute {
+                          val d = ModelDownloader(engine.modelDir)
+                          downloader = d
+                          try {
+                              d.download(ModelConfig.BASE_URL) { done, total ->
+                                  ui.post { channel.invokeMethod("dlprogress", listOf(done, total)) }
+                              }
                               ui.post { result.success(true) }
                           } catch (e: Throwable) {
-                              ui.post { result.error("PREPARE", e.message ?: e.toString(), null) }
+                              ui.post { result.error("DOWNLOAD", e.message ?: e.toString(), null) }
                           }
                       }
+                      "cancelDownload" -> { downloader?.cancel(); result.success(true) }
                       "release" -> worker.execute {
                           try {
                               engine.release()
@@ -1674,14 +1638,32 @@ jobs:
                   }
               }
 
+              override fun onStart() {
+                  super.onStart()
+                  foreground = true
+                  ui.removeCallbacks(idleRelease)
+              }
+
+              override fun onStop() {
+                  foreground = false
+                  ui.postDelayed(idleRelease, 120_000L)
+                  super.onStop()
+              }
+
+              override fun onTrimMemory(level: Int) {
+                  super.onTrimMemory(level)
+                  // 15 = TRIM_MEMORY_RUNNING_CRITICAL and above: free the model right away
+                  if (level >= 15) worker.execute { engine.release() }
+              }
+
               override fun onDestroy() {
                   engine.release()
                   super.onDestroy()
               }
           }
-          EOF_266397_0
+          EOF_1022aa_0
           mkdir -p "$(dirname 'android_overlay/kotlin/engine/NativeEngine.kt')"
-          cat > 'android_overlay/kotlin/engine/NativeEngine.kt' <<'EOF_277655_1'
+          cat > 'android_overlay/kotlin/engine/NativeEngine.kt' <<'EOF_4a51aa_1'
           package com.fahad.engine
 
           import android.content.Context
@@ -1691,57 +1673,27 @@ jobs:
           class NativeEngine(private val ctx: Context) {
               companion object {
                   init { System.loadLibrary("translator_jni") }
-                  private const val ASSET_DIR = "models/nllb/nllb-600m"
-                  private const val MARKER = ".copied_ok"
               }
 
               private external fun nativeLoad(dir: String): String
               private external fun nativeUnload()
               private external fun nativeTranslate(text: String, src: String, tgt: String): String
 
-              private val modelDir get() = File(ctx.filesDir, "nllb-600m")
+              /** The model is downloaded here (not shipped inside the APK). */
+              val modelDir: File get() = File(ctx.filesDir, "models/nllb-600m")
               @Volatile private var loaded = false
 
-              /** First launch: copy model from APK assets to internal storage (offline, once). */
-              fun prepare(onProgress: (Float) -> Unit) {
-                  if (!File(modelDir, MARKER).exists()) {
-                      modelDir.deleteRecursively()
-                      modelDir.mkdirs()
-                      val names = ctx.assets.list(ASSET_DIR) ?: emptyArray()
-                      if (names.isEmpty()) error("মডেল ফাইল APK-তে পাওয়া যায়নি")
-                      val sizes = names.map { n ->
-                          try { ctx.assets.openFd("$ASSET_DIR/$n").use { it.length } }
-                          catch (e: Exception) { 1L }  // compressed asset: size unknown
-                      }
-                      val total = sizes.sum().toFloat()
-                      var done = 0L
-                      val buf = ByteArray(1 shl 20)
-                      for (n in names) {
-                          ctx.assets.open("$ASSET_DIR/$n").use { input ->
-                              File(modelDir, n).outputStream().use { out ->
-                                  while (true) {
-                                      val r = input.read(buf)
-                                      if (r < 0) break
-                                      out.write(buf, 0, r)
-                                      done += r
-                                      onProgress((done / total).coerceAtMost(1f))
-                                  }
-                              }
-                          }
-                      }
-                      File(modelDir, MARKER).writeText("ok")
-                  }
-                  if (!loaded) {
-                      val err = nativeLoad(modelDir.absolutePath)
-                      if (err.isNotEmpty()) error(err)
-                      loaded = true
-                  }
-                  onProgress(1f)
-              }
+              val isLoaded: Boolean get() = loaded
 
-              /** Reloads the model if it was released (e.g. to free RAM for the camera / OCR). */
+              fun isInstalled(): Boolean = ModelDownloader.isInstalled(modelDir)
+
+              /** Loads the model into RAM (reads it from storage). Does nothing when already loaded. */
               fun ensureLoaded() {
-                  if (!loaded) prepare { }
+                  if (loaded) return
+                  if (!isInstalled()) error("মডেল নামানো নেই")
+                  val err = nativeLoad(modelDir.absolutePath)
+                  if (err.isNotEmpty()) error(err)
+                  loaded = true
               }
 
               @Volatile private var cancelled = false
@@ -1810,9 +1762,9 @@ jobs:
                   return res
               }
           }
-          EOF_277655_1
+          EOF_4a51aa_1
           mkdir -p "$(dirname 'android_overlay/kotlin/engine/OcrEngine.kt')"
-          cat > 'android_overlay/kotlin/engine/OcrEngine.kt' <<'EOF_850653_2'
+          cat > 'android_overlay/kotlin/engine/OcrEngine.kt' <<'EOF_c61c75_2'
           package com.fahad.engine
 
           import android.content.Context
@@ -2088,13 +2040,180 @@ jobs:
                   return out.joinToString("\n")
               }
           }
-          EOF_850653_2
+          EOF_c61c75_2
+          mkdir -p "$(dirname 'android_overlay/kotlin/engine/ModelDownloader.kt')"
+          cat > 'android_overlay/kotlin/engine/ModelDownloader.kt' <<'EOF_f3491c_3'
+          package com.fahad.engine
+
+          import org.json.JSONObject
+          import java.io.File
+          import java.io.RandomAccessFile
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import java.security.MessageDigest
+
+          /**
+           * Downloads the model files listed in manifest.json (name, size, sha256) from a base URL.
+           * Resumable (.part files + HTTP Range), every file is checked with SHA-256 before it is
+           * accepted. When everything is verified a ".ok" marker is written.
+           */
+          class ModelDownloader(private val dir: File) {
+              private class Item(val name: String, val size: Long, val sha256: String)
+
+              @Volatile private var cancelled = false
+
+              fun cancel() { cancelled = true }
+
+              companion object {
+                  private const val OK_MARK = ".ok"
+
+                  /** True when the marker exists and every listed file is present with the right size. */
+                  fun isInstalled(dir: File): Boolean {
+                      return try {
+                          val mark = File(dir, OK_MARK)
+                          if (!mark.exists()) return false
+                          val lines = mark.readLines().filter { it.isNotBlank() }
+                          if (lines.none { it.startsWith("model.bin:") }) return false
+                          lines.all { l ->
+                              val p = l.split(":")
+                              p.size == 2 && File(dir, p[0]).let { f -> f.exists() && f.length() == p[1].toLong() }
+                          }
+                      } catch (e: Exception) {
+                          false
+                      }
+                  }
+              }
+
+              private fun open(url: String, from: Long): HttpURLConnection {
+                  var u = url
+                  for (hop in 0 until 6) {
+                      val c = URL(u).openConnection() as HttpURLConnection
+                      c.instanceFollowRedirects = false
+                      c.connectTimeout = 20000
+                      c.readTimeout = 30000
+                      c.setRequestProperty("User-Agent", "offline-translator")
+                      if (from > 0) c.setRequestProperty("Range", "bytes=$from-")
+                      val code = c.responseCode
+                      if (code in 300..399) {
+                          val loc = c.getHeaderField("Location")
+                          c.disconnect()
+                          if (loc == null) error("ডাউনলোড লিংক ঠিক নেই")
+                          u = URL(URL(u), loc).toString()
+                          continue
+                      }
+                      return c
+                  }
+                  error("ডাউনলোড লিংক ঠিক নেই")
+              }
+
+              private fun readText(url: String): String {
+                  val c = open(url, 0)
+                  try {
+                      if (c.responseCode != 200) error("তালিকা পাওয়া যায়নি (${c.responseCode})")
+                      return c.inputStream.bufferedReader().use { it.readText() }
+                  } finally {
+                      c.disconnect()
+                  }
+              }
+
+              private fun sha256(f: File): String {
+                  val md = MessageDigest.getInstance("SHA-256")
+                  f.inputStream().use { input ->
+                      val buf = ByteArray(1 shl 20)
+                      while (true) {
+                          val n = input.read(buf)
+                          if (n < 0) break
+                          md.update(buf, 0, n)
+                      }
+                  }
+                  return md.digest().joinToString("") { b -> "%02x".format(b) }
+              }
+
+              fun download(baseUrl: String, onProgress: (Long, Long) -> Unit) {
+                  cancelled = false
+                  dir.mkdirs()
+                  File(dir, OK_MARK).delete()
+                  val arr = JSONObject(readText("$baseUrl/manifest.json")).getJSONArray("files")
+                  val items = ArrayList<Item>()
+                  for (i in 0 until arr.length()) {
+                      val o = arr.getJSONObject(i)
+                      items.add(Item(o.getString("name"), o.getLong("size"), o.getString("sha256").lowercase()))
+                  }
+                  if (items.isEmpty()) error("তালিকা খালি")
+                  val total = items.sumOf { it.size }
+
+                  var needed = 0L
+                  for (item in items) {
+                      if (File(dir, item.name).let { f -> f.exists() && f.length() == item.size }) continue
+                      val part = File(dir, item.name + ".part")
+                      needed += item.size - (if (part.exists()) part.length() else 0L)
+                  }
+                  if (dir.usableSpace < needed + 100L * 1024 * 1024) error("ফোনে যথেষ্ট জায়গা নেই")
+
+                  var base = 0L
+                  for (item in items) {
+                      val target = File(dir, item.name)
+                      if (!(target.exists() && target.length() == item.size)) {
+                          downloadOne(baseUrl, item, base, total, onProgress)
+                      }
+                      base += item.size
+                      onProgress(base, total)
+                  }
+                  File(dir, OK_MARK).writeText(items.joinToString("\n") { it.name + ":" + it.size })
+              }
+
+              private fun downloadOne(baseUrl: String, item: Item, base: Long, total: Long,
+                                      onProgress: (Long, Long) -> Unit) {
+                  val part = File(dir, item.name + ".part")
+                  var have = if (part.exists()) part.length() else 0L
+                  if (have > item.size) { part.delete(); have = 0L }
+                  if (have < item.size) {
+                      val c = open("$baseUrl/${item.name}", have)
+                      try {
+                          val code = c.responseCode
+                          if (code != 200 && code != 206) error("ডাউনলোড হয়নি ($code)")
+                          val append = code == 206 && have > 0
+                          if (!append) have = 0L
+                          RandomAccessFile(part, "rw").use { raf ->
+                              if (append) raf.seek(have) else raf.setLength(0)
+                              c.inputStream.use { input ->
+                                  val buf = ByteArray(256 * 1024)
+                                  var last = 0L
+                                  while (true) {
+                                      if (cancelled) error("থামানো হয়েছে")
+                                      val n = input.read(buf)
+                                      if (n < 0) break
+                                      raf.write(buf, 0, n)
+                                      have += n
+                                      val now = System.nanoTime()
+                                      if (now - last > 200_000_000L) {
+                                          last = now
+                                          onProgress(base + have, total)
+                                      }
+                                  }
+                              }
+                          }
+                      } finally {
+                          c.disconnect()
+                      }
+                  }
+                  if (part.length() != item.size) error("ফাইল অসম্পূর্ণ, আবার চেষ্টা করুন")
+                  if (sha256(part) != item.sha256) {
+                      part.delete()
+                      error("ফাইল নষ্ট হয়েছে, আবার চেষ্টা করুন")
+                  }
+                  val target = File(dir, item.name)
+                  target.delete()
+                  if (!part.renameTo(target)) error("ফাইল সংরক্ষণ করা যায়নি")
+              }
+          }
+          EOF_f3491c_3
 
       - name: Write C++ files
         run: |
           set -e
           mkdir -p "$(dirname 'android_overlay/cpp/CMakeLists.txt')"
-          cat > 'android_overlay/cpp/CMakeLists.txt' <<'EOF_646210_0'
+          cat > 'android_overlay/cpp/CMakeLists.txt' <<'EOF_78ac6d_0'
           cmake_minimum_required(VERSION 3.18)
           project(translator_jni CXX)
 
@@ -2140,9 +2259,9 @@ jobs:
             third_party/CTranslate2/include
             third_party/sentencepiece/src)
           target_link_libraries(translator_jni PRIVATE ctranslate2 sentencepiece-static log)
-          EOF_646210_0
+          EOF_78ac6d_0
           mkdir -p "$(dirname 'android_overlay/cpp/translator_jni.cpp')"
-          cat > 'android_overlay/cpp/translator_jni.cpp' <<'EOF_23156_1'
+          cat > 'android_overlay/cpp/translator_jni.cpp' <<'EOF_0ce826_1'
           #include <jni.h>
           #include <memory>
           #include <mutex>
@@ -2233,13 +2352,13 @@ jobs:
               return env->NewStringUTF((std::string("\x01") + "ERR:" + e.what()).c_str());
             }
           }
-          EOF_23156_1
+          EOF_0ce826_1
 
       - name: Write build scripts
         run: |
           set -e
           mkdir -p "$(dirname 'scripts/convert_models.py')"
-          cat > 'scripts/convert_models.py' <<'EOF_501557_0'
+          cat > 'scripts/convert_models.py' <<'EOF_9bfd9a_0'
           #!/usr/bin/env python3
           """Convert NLLB-200 distilled 600M to CTranslate2 int8 and verify it.
 
@@ -2324,9 +2443,9 @@ jobs:
 
           if __name__ == "__main__":
               main()
-          EOF_501557_0
+          EOF_9bfd9a_0
           mkdir -p "$(dirname 'scripts/patch_gradle.py')"
-          cat > 'scripts/patch_gradle.py' <<'EOF_68408_1'
+          cat > 'scripts/patch_gradle.py' <<'EOF_c15836_1'
           #!/usr/bin/env python3
           """Patch the app-level Gradle file generated by `flutter create`.
 
@@ -2423,11 +2542,11 @@ jobs:
                       rf.write_text(rs.replace("mavenCentral()", "mavenCentral()\n" + line, 1))
                       print("jitpack added to", rf)
           print("patched", f)
-          EOF_68408_1
+          EOF_c15836_1
           mkdir -p "$(dirname 'scripts/patch_manifest.py')"
-          cat > 'scripts/patch_manifest.py' <<'EOF_866396_2'
+          cat > 'scripts/patch_manifest.py' <<'EOF_7bf976_2'
           #!/usr/bin/env python3
-          """Patch AndroidManifest.xml: short launcher name + camera intent visibility.
+          """Patch AndroidManifest.xml: short launcher name, camera intent visibility, INTERNET permission.
 
           Usage: python scripts/patch_manifest.py android/app/src/main/AndroidManifest.xml "App name"
           """
@@ -2455,11 +2574,18 @@ jobs:
                   if n != 1:
                       sys.exit("<application> not found in manifest")
 
+          # 3. network access for the one-time model download (Flutter release builds do not have it)
+          internet = '<uses-permission android:name="android.permission.INTERNET"/>'
+          if "android.permission.INTERNET" not in text:
+              text, n = re.subn(r"<application", internet + "\n    <application", text, count=1)
+              if n != 1:
+                  sys.exit("<application> not found in manifest")
+
           path.write_text(text, encoding="utf-8")
           print("manifest patched:", path)
-          EOF_866396_2
+          EOF_7bf976_2
           mkdir -p "$(dirname 'scripts/make_logo.py')"
-          cat > 'scripts/make_logo.py' <<'EOF_253942_3'
+          cat > 'scripts/make_logo.py' <<'EOF_ef714f_3'
           #!/usr/bin/env python3
           """Draw the app logo (translate symbol on a gradient background) and Android launcher icons.
 
@@ -2638,27 +2764,103 @@ jobs:
 
           if __name__ == "__main__":
               main()
-          EOF_253942_3
+          EOF_ef714f_3
+          mkdir -p "$(dirname 'scripts/make_manifest.py')"
+          cat > 'scripts/make_manifest.py' <<'EOF_477806_4'
+          #!/usr/bin/env python3
+          """Prepare model files for publishing: copies them to OUT and writes manifest.json
+          (name, size, sha256 of every file). The app downloads exactly this list.
+
+          Usage: python scripts/make_manifest.py MODEL_DIR OUT_DIR
+          """
+          import hashlib
+          import json
+          import shutil
+          import sys
+          from pathlib import Path
+
+          src = Path(sys.argv[1])
+          out = Path(sys.argv[2])
+          if out.exists():
+              shutil.rmtree(out)
+          out.mkdir(parents=True)
+
+          files = []
+          for p in sorted(src.iterdir()):
+              if not p.is_file() or p.name.startswith("."):
+                  continue
+              h = hashlib.sha256()
+              with p.open("rb") as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b""):
+                      h.update(chunk)
+              shutil.copy(p, out / p.name)
+              files.append({"name": p.name, "size": p.stat().st_size, "sha256": h.hexdigest()})
+
+          names = [f["name"] for f in files]
+          if "model.bin" not in names:
+              sys.exit("model.bin missing in " + str(src))
+          (out / "manifest.json").write_text(json.dumps({"files": files}, indent=1), encoding="utf-8")
+          print("manifest:", [(f["name"], f["size"]) for f in files])
+          EOF_477806_4
+
+      - name: Check published model files
+        id: chk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view models-v1 --json assets --jq '.assets[].name' 2>/dev/null | grep -qx manifest.json; then
+            echo "have=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "have=no" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
 
       - name: Install model conversion dependencies
+        if: steps.chk.outputs.have != 'yes' || inputs.force_models
         run: |
           python -m pip install --upgrade pip
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install ctranslate2 transformers sentencepiece sacremoses huggingface_hub accelerate
 
       - name: Convert and verify translation model (NLLB-600M, int8)
+        if: steps.chk.outputs.have != 'yes' || inputs.force_models
         run: python scripts/convert_models.py --out models
 
-      - name: Apply native code, OCR data and model into the app
+      - name: Publish model files (GitHub Release models-v1)
+        if: steps.chk.outputs.have != 'yes' || inputs.force_models
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          python scripts/make_manifest.py models/nllb/nllb-600m models_out
+          gh release view models-v1 >/dev/null 2>&1 || \
+            gh release create models-v1 --title "Models" --notes "Model files downloaded by the app"
+          gh release delete-asset models-v1 manifest.json -y || true
+          for f in models_out/*; do
+            [ "$(basename "$f")" = manifest.json ] && continue
+            gh release upload models-v1 "$f" --clobber
+          done
+          gh release upload models-v1 models_out/manifest.json --clobber
+          gh release view models-v1 --json assets --jq '.assets[] | [.name, .size] | @tsv'
+
+      - name: Apply native code and OCR data into the app
         run: |
           set -e
           APP=android/app/src/main
           rm -f $APP/kotlin/com/fahad/offline_translator/MainActivity.kt
           mkdir -p $APP/kotlin/com/fahad/offline_translator $APP/kotlin/com/fahad/engine \
-                   $APP/cpp $APP/assets/models $APP/assets/tessdata
+                   $APP/cpp $APP/assets/tessdata
           cp android_overlay/kotlin/MainActivity.kt $APP/kotlin/com/fahad/offline_translator/
           cp android_overlay/kotlin/engine/*.kt $APP/kotlin/com/fahad/engine/
           cp android_overlay/cpp/* $APP/cpp/
+          # where the app downloads the model from (this repo's public Release)
+          cat > $APP/kotlin/com/fahad/engine/ModelConfig.kt <<EOF
+          package com.fahad.engine
+
+          object ModelConfig {
+              const val BASE_URL = "https://github.com/$GITHUB_REPOSITORY/releases/download/models-v1"
+          }
+          EOF
           python scripts/patch_gradle.py android/app
           git clone --depth 1 --branch v4.5.0 --recursive --shallow-submodules \
             https://github.com/OpenNMT/CTranslate2.git $APP/cpp/third_party/CTranslate2
@@ -2674,7 +2876,6 @@ jobs:
               https://github.com/tesseract-ocr/tessdata_best/raw/main/$l.traineddata
             test "$(stat -c %s $APP/assets/tessdata/$l.traineddata)" -gt 1000000
           done
-          cp -r models/nllb $APP/assets/models/
           ls -R $APP/assets | head -30
 
       - name: Generate logo, launcher icons and short app name
