@@ -61,11 +61,11 @@ jobs:
         run: |
           set -e
           mkdir -p "$(dirname 'pubspec.yaml')"
-          cat > 'pubspec.yaml' <<'EOF_182b91_0'
+          cat > 'pubspec.yaml' <<'EOF_e12cf3_0'
           name: offline_translator
           description: অফলাইন বাংলা-ইংরেজি অনুবাদক
           publish_to: "none"
-          version: 0.4.0+6
+          version: 0.4.1+7
 
           environment:
             sdk: ">=3.3.0 <4.0.0"
@@ -79,9 +79,9 @@ jobs:
             uses-material-design: true
             assets:
               - assets/logo.png
-          EOF_182b91_0
+          EOF_e12cf3_0
           mkdir -p "$(dirname 'lib/main.dart')"
-          cat > 'lib/main.dart' <<'EOF_d3e93d_1'
+          cat > 'lib/main.dart' <<'EOF_b3be3b_1'
           import 'dart:async';
 
           import 'package:flutter/material.dart';
@@ -169,16 +169,6 @@ jobs:
               if (v < lo) return lo;
               if (v > hi) return hi;
               return v;
-            }
-
-            Widget _bottomArea(ColorScheme cs) {
-              if (_busyMsg != null) {
-                return KeyedSubtree(key: const ValueKey<int>(1), child: _busyCard(cs));
-              }
-              if (_output.isNotEmpty) {
-                return KeyedSubtree(key: const ValueKey<int>(2), child: _resultCard(cs));
-              }
-              return const SizedBox.shrink(key: ValueKey<int>(0));
             }
 
             @override
@@ -989,6 +979,16 @@ jobs:
               );
             }
 
+            Widget _bottomArea(ColorScheme cs) {
+              if (_busyMsg != null) {
+                return KeyedSubtree(key: const ValueKey<int>(1), child: _busyCard(cs));
+              }
+              if (_output.isNotEmpty) {
+                return KeyedSubtree(key: const ValueKey<int>(2), child: _resultCard(cs));
+              }
+              return const SizedBox.shrink(key: ValueKey<int>(0));
+            }
+
             @override
             Widget build(BuildContext context) {
               final ColorScheme cs = Theme.of(context).colorScheme;
@@ -1058,9 +1058,9 @@ jobs:
               );
             }
           }
-          EOF_d3e93d_1
+          EOF_b3be3b_1
           mkdir -p "$(dirname 'lib/crop_page.dart')"
-          cat > 'lib/crop_page.dart' <<'EOF_4221d0_2'
+          cat > 'lib/crop_page.dart' <<'EOF_ac97a6_2'
           import 'dart:io';
 
           import 'package:flutter/material.dart';
@@ -1312,9 +1312,9 @@ jobs:
             bool shouldRepaint(_DimPainter old) =>
                 old.l != l || old.t != t || old.r != r || old.b != b;
           }
-          EOF_4221d0_2
+          EOF_ac97a6_2
           mkdir -p "$(dirname 'lib/history.dart')"
-          cat > 'lib/history.dart' <<'EOF_f995af_3'
+          cat > 'lib/history.dart' <<'EOF_160808_3'
           import 'dart:convert';
 
           import 'package:flutter/material.dart';
@@ -1484,13 +1484,13 @@ jobs:
               );
             }
           }
-          EOF_f995af_3
+          EOF_160808_3
 
       - name: Write Kotlin files
         run: |
           set -e
           mkdir -p "$(dirname 'android_overlay/kotlin/MainActivity.kt')"
-          cat > 'android_overlay/kotlin/MainActivity.kt' <<'EOF_1022aa_0'
+          cat > 'android_overlay/kotlin/MainActivity.kt' <<'EOF_dbfa43_0'
           package com.fahad.offline_translator
 
           import com.fahad.engine.ModelConfig
@@ -1661,9 +1661,9 @@ jobs:
                   super.onDestroy()
               }
           }
-          EOF_1022aa_0
+          EOF_dbfa43_0
           mkdir -p "$(dirname 'android_overlay/kotlin/engine/NativeEngine.kt')"
-          cat > 'android_overlay/kotlin/engine/NativeEngine.kt' <<'EOF_4a51aa_1'
+          cat > 'android_overlay/kotlin/engine/NativeEngine.kt' <<'EOF_5ecb76_1'
           package com.fahad.engine
 
           import android.content.Context
@@ -1762,9 +1762,9 @@ jobs:
                   return res
               }
           }
-          EOF_4a51aa_1
+          EOF_5ecb76_1
           mkdir -p "$(dirname 'android_overlay/kotlin/engine/OcrEngine.kt')"
-          cat > 'android_overlay/kotlin/engine/OcrEngine.kt' <<'EOF_c61c75_2'
+          cat > 'android_overlay/kotlin/engine/OcrEngine.kt' <<'EOF_f38111_2'
           package com.fahad.engine
 
           import android.content.Context
@@ -2040,9 +2040,9 @@ jobs:
                   return out.joinToString("\n")
               }
           }
-          EOF_c61c75_2
+          EOF_f38111_2
           mkdir -p "$(dirname 'android_overlay/kotlin/engine/ModelDownloader.kt')"
-          cat > 'android_overlay/kotlin/engine/ModelDownloader.kt' <<'EOF_f3491c_3'
+          cat > 'android_overlay/kotlin/engine/ModelDownloader.kt' <<'EOF_cce97b_3'
           package com.fahad.engine
 
           import org.json.JSONObject
@@ -2207,13 +2207,13 @@ jobs:
                   if (!part.renameTo(target)) error("ফাইল সংরক্ষণ করা যায়নি")
               }
           }
-          EOF_f3491c_3
+          EOF_cce97b_3
 
       - name: Write C++ files
         run: |
           set -e
           mkdir -p "$(dirname 'android_overlay/cpp/CMakeLists.txt')"
-          cat > 'android_overlay/cpp/CMakeLists.txt' <<'EOF_78ac6d_0'
+          cat > 'android_overlay/cpp/CMakeLists.txt' <<'EOF_130aa0_0'
           cmake_minimum_required(VERSION 3.18)
           project(translator_jni CXX)
 
@@ -2259,9 +2259,9 @@ jobs:
             third_party/CTranslate2/include
             third_party/sentencepiece/src)
           target_link_libraries(translator_jni PRIVATE ctranslate2 sentencepiece-static log)
-          EOF_78ac6d_0
+          EOF_130aa0_0
           mkdir -p "$(dirname 'android_overlay/cpp/translator_jni.cpp')"
-          cat > 'android_overlay/cpp/translator_jni.cpp' <<'EOF_0ce826_1'
+          cat > 'android_overlay/cpp/translator_jni.cpp' <<'EOF_e2a088_1'
           #include <jni.h>
           #include <memory>
           #include <mutex>
@@ -2352,13 +2352,13 @@ jobs:
               return env->NewStringUTF((std::string("\x01") + "ERR:" + e.what()).c_str());
             }
           }
-          EOF_0ce826_1
+          EOF_e2a088_1
 
       - name: Write build scripts
         run: |
           set -e
           mkdir -p "$(dirname 'scripts/convert_models.py')"
-          cat > 'scripts/convert_models.py' <<'EOF_9bfd9a_0'
+          cat > 'scripts/convert_models.py' <<'EOF_e7c629_0'
           #!/usr/bin/env python3
           """Convert NLLB-200 distilled 600M to CTranslate2 int8 and verify it.
 
@@ -2443,9 +2443,9 @@ jobs:
 
           if __name__ == "__main__":
               main()
-          EOF_9bfd9a_0
+          EOF_e7c629_0
           mkdir -p "$(dirname 'scripts/patch_gradle.py')"
-          cat > 'scripts/patch_gradle.py' <<'EOF_c15836_1'
+          cat > 'scripts/patch_gradle.py' <<'EOF_0d7a02_1'
           #!/usr/bin/env python3
           """Patch the app-level Gradle file generated by `flutter create`.
 
@@ -2542,9 +2542,9 @@ jobs:
                       rf.write_text(rs.replace("mavenCentral()", "mavenCentral()\n" + line, 1))
                       print("jitpack added to", rf)
           print("patched", f)
-          EOF_c15836_1
+          EOF_0d7a02_1
           mkdir -p "$(dirname 'scripts/patch_manifest.py')"
-          cat > 'scripts/patch_manifest.py' <<'EOF_7bf976_2'
+          cat > 'scripts/patch_manifest.py' <<'EOF_9bfba0_2'
           #!/usr/bin/env python3
           """Patch AndroidManifest.xml: short launcher name, camera intent visibility, INTERNET permission.
 
@@ -2583,9 +2583,9 @@ jobs:
 
           path.write_text(text, encoding="utf-8")
           print("manifest patched:", path)
-          EOF_7bf976_2
+          EOF_9bfba0_2
           mkdir -p "$(dirname 'scripts/make_logo.py')"
-          cat > 'scripts/make_logo.py' <<'EOF_ef714f_3'
+          cat > 'scripts/make_logo.py' <<'EOF_664677_3'
           #!/usr/bin/env python3
           """Draw the app logo (translate symbol on a gradient background) and Android launcher icons.
 
@@ -2764,9 +2764,9 @@ jobs:
 
           if __name__ == "__main__":
               main()
-          EOF_ef714f_3
+          EOF_664677_3
           mkdir -p "$(dirname 'scripts/make_manifest.py')"
-          cat > 'scripts/make_manifest.py' <<'EOF_477806_4'
+          cat > 'scripts/make_manifest.py' <<'EOF_19a9c7_4'
           #!/usr/bin/env python3
           """Prepare model files for publishing: copies them to OUT and writes manifest.json
           (name, size, sha256 of every file). The app downloads exactly this list.
@@ -2801,7 +2801,7 @@ jobs:
               sys.exit("model.bin missing in " + str(src))
           (out / "manifest.json").write_text(json.dumps({"files": files}, indent=1), encoding="utf-8")
           print("manifest:", [(f["name"], f["size"]) for f in files])
-          EOF_477806_4
+          EOF_19a9c7_4
 
       - name: Check published model files
         id: chk
